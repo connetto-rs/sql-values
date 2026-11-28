@@ -2,22 +2,25 @@
 
 use core::ops::RangeInclusive;
 
-use super::cast::{CastError, CastTarget, CastValue, PgType};
+use super::{
+    BuiltinType,
+    cast::{CastError, CastValue},
+};
 
 /// A PostgreSQL integer type, ordered from the narrowest to the widest.
 ///
 /// ```
-/// use sql_values::postgres::{CastError, CastTarget, CastValue, IntegerType, PgType, cast_value};
+/// use sql_values::postgres::{CastError, BuiltinType, CastValue, IntegerType, cast_value};
 ///
 /// assert_eq!(IntegerType::Smallint.range(), -32_768..=32_767);
 /// assert_eq!(IntegerType::Smallint.wider(IntegerType::Integer), IntegerType::Integer);
 /// assert_eq!(IntegerType::Integer.value(7), Ok(CastValue::Integer(7)));
 /// assert_eq!(
 ///     IntegerType::Smallint.value(40_000),
-///     Err(CastError::OutOfRange(PgType::Smallint)),
+///     Err(CastError::OutOfRange(BuiltinType::Smallint)),
 /// );
-/// assert_eq!(IntegerType::try_from(PgType::Bigint), Ok(IntegerType::Bigint));
-/// assert_eq!(IntegerType::try_from(CastTarget::Text), Err(CastTarget::Text));
+/// assert_eq!(IntegerType::try_from(BuiltinType::Bigint), Ok(IntegerType::Bigint));
+/// assert_eq!(IntegerType::try_from(BuiltinType::Text), Err(BuiltinType::Text));
 ///
 /// // `value` is the cast from `bigint` to the type.
 /// for integer in [IntegerType::Smallint, IntegerType::Integer, IntegerType::Bigint] {
@@ -72,17 +75,7 @@ impl IntegerType {
     }
 }
 
-impl From<IntegerType> for PgType {
-    fn from(integer: IntegerType) -> Self {
-        match integer {
-            IntegerType::Smallint => Self::Smallint,
-            IntegerType::Integer => Self::Integer,
-            IntegerType::Bigint => Self::Bigint,
-        }
-    }
-}
-
-impl From<IntegerType> for CastTarget {
+impl From<IntegerType> for BuiltinType {
     fn from(integer: IntegerType) -> Self {
         match integer {
             IntegerType::Smallint => Self::Smallint,
@@ -93,24 +86,15 @@ impl From<IntegerType> for CastTarget {
 }
 
 /// Refuses a type that is not an integer type, returning it.
-impl TryFrom<PgType> for IntegerType {
-    type Error = PgType;
+impl TryFrom<BuiltinType> for IntegerType {
+    type Error = BuiltinType;
 
-    fn try_from(pg_type: PgType) -> Result<Self, Self::Error> {
+    fn try_from(pg_type: BuiltinType) -> Result<Self, Self::Error> {
         match pg_type {
-            PgType::Smallint => Ok(Self::Smallint),
-            PgType::Integer => Ok(Self::Integer),
-            PgType::Bigint => Ok(Self::Bigint),
+            BuiltinType::Smallint => Ok(Self::Smallint),
+            BuiltinType::Integer => Ok(Self::Integer),
+            BuiltinType::Bigint => Ok(Self::Bigint),
             other => Err(other),
         }
-    }
-}
-
-/// Refuses a target that is not an integer type, returning it.
-impl TryFrom<CastTarget> for IntegerType {
-    type Error = CastTarget;
-
-    fn try_from(target: CastTarget) -> Result<Self, Self::Error> {
-        Self::try_from(target.pg_type()).map_err(|_| target)
     }
 }

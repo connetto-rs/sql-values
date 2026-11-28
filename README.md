@@ -13,7 +13,7 @@
 use sql_values::{
     parse_bool,
     postgres::{
-        CastTarget, InputContext, IntervalError, Literal, PgJsonb, PgNumeric, PgTimeZone,
+        BuiltinType, InputContext, IntervalError, Literal, PgJsonb, PgNumeric, PgTimeZone,
         PgTimestampTz, cast_literal, parse_interval, parse_timestamp,
     },
 };
@@ -36,7 +36,7 @@ assert_eq!(day.subtract_from_timestamp(at).unwrap().to_string(), "294276-12-30 1
     assert_eq!(before.to_string(), "2026-03-28 11:00:00+00");
 }
 
-let level = cast_literal(Literal::Number("2.7"), CastTarget::Integer).unwrap();
+let level = cast_literal(Literal::Number("2.7"), BuiltinType::Integer).unwrap();
 assert_eq!(level.to_string(), "3");
 
 let third = PgNumeric::parse("10").unwrap().checked_div(&PgNumeric::from(3)).unwrap();

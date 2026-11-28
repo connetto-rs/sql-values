@@ -6,13 +6,14 @@ use alloc::string::{String, ToString};
 use core::fmt;
 
 use super::{
+    BuiltinType,
     bpchar::PgBpchar,
     datetime::{
         DateTimeError, InputContext, PgDate, PgTime, PgTimeTz, PgTimestamp, PgTimestampTz,
         USECS_PER_DAY,
     },
     integer::IntegerType,
-    interval::{IntervalError, IntervalTypmod, PgInterval, parse_interval, parse_interval_typmod},
+    interval::{IntervalError, PgInterval, parse_interval, parse_interval_typmod},
     jsonb::{JsonbError, JsonbKind, PgJsonb},
     numeric::{NumericError, NumericTypmod, PgNumeric},
     uuid::{PgUuid, UuidError},
@@ -30,44 +31,6 @@ pub enum Literal<'a> {
     Number(&'a str),
 }
 
-/// The type a literal or value is cast to, with its modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CastTarget {
-    /// `boolean`.
-    Boolean,
-    /// `smallint`.
-    Smallint,
-    /// `integer`.
-    Integer,
-    /// `bigint`.
-    Bigint,
-    /// `numeric`, or `numeric(p, s)` with a modifier.
-    Numeric(Option<NumericTypmod>),
-    /// `text`.
-    Text,
-    /// `varchar`, or `varchar(n)` with a length.
-    Varchar(Option<CharLength>),
-    /// `bpchar`, or `char(n)` with a length, where a bare `char` is `char(1)`.
-    Bpchar(Option<CharLength>),
-    /// `date`.
-    Date,
-    /// `timestamp`, or `timestamp(p)` with a precision, where one above 6 is 6.
-    Timestamp(Option<u8>),
-    /// `timestamptz`, or `timestamptz(p)` with a precision, where one above 6 is 6.
-    TimestampTz(Option<u8>),
-    /// `time`, or `time(p)` with a precision, where one above 6 is 6.
-    Time(Option<u8>),
-    /// `timetz`, or `timetz(p)` with a precision, where one above 6 is 6.
-    TimeTz(Option<u8>),
-    /// `jsonb`.
-    Jsonb,
-    /// `uuid`.
-    Uuid,
-    /// `interval`, with the fields it keeps and its fractional-second digits as in
-    /// `interval day to second(3)`.
-    Interval(IntervalTypmod),
-}
-
 /// The length of a `varchar(n)` or `char(n)` type, in characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CharLength(usize);
@@ -76,6 +39,11 @@ pub struct CharLength(usize);
 const MAX_CHAR_LENGTH: usize = 10_485_760;
 
 impl CharLength {
+    /// The character count encoded by this modifier.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
     /// The length PostgreSQL accepts in `varchar(n)` and `char(n)`, from 1 to 10485760.
     ///
     /// ```
@@ -90,118 +58,6 @@ impl CharLength {
         (1..=MAX_CHAR_LENGTH)
             .contains(&length)
             .then_some(Self(length))
-    }
-}
-
-/// A type PostgreSQL names in a cast's error, printed as `format_type` names it.
-///
-/// ```
-/// use sql_values::postgres::{DateTimeError, PgType};
-///
-/// assert_eq!(PgType::Time.to_string(), "time without time zone");
-/// // `time_in` names the type `time` in its syntax error.
-/// let error = DateTimeError::InvalidInputSyntax(PgType::Time);
-/// assert_eq!(error.to_string(), "invalid input syntax for type time");
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum PgType {
-    /// `boolean`.
-    Boolean,
-    /// `smallint`.
-    Smallint,
-    /// `integer`.
-    Integer,
-    /// `bigint`.
-    Bigint,
-    /// `numeric`.
-    Numeric,
-    /// `text`.
-    Text,
-    /// `character varying`.
-    Varchar,
-    /// `character`.
-    Bpchar,
-    /// `date`.
-    Date,
-    /// `timestamp without time zone`.
-    Timestamp,
-    /// `timestamp with time zone`.
-    TimestampTz,
-    /// `time without time zone`.
-    Time,
-    /// `time with time zone`.
-    TimeTz,
-    /// `jsonb`.
-    Jsonb,
-    /// `interval`.
-    Interval,
-    /// `uuid`.
-    Uuid,
-}
-
-impl fmt::Display for PgType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl PgType {
-    /// The name `format_type` gives the type.
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Boolean => "boolean",
-            Self::Smallint => "smallint",
-            Self::Integer => "integer",
-            Self::Bigint => "bigint",
-            Self::Numeric => "numeric",
-            Self::Text => "text",
-            Self::Varchar => "character varying",
-            Self::Bpchar => "character",
-            Self::Date => "date",
-            Self::Timestamp => "timestamp without time zone",
-            Self::TimestampTz => "timestamp with time zone",
-            Self::Time => "time without time zone",
-            Self::TimeTz => "time with time zone",
-            Self::Jsonb => "jsonb",
-            Self::Interval => "interval",
-            Self::Uuid => "uuid",
-        }
-    }
-
-    /// The name the type's input function writes in its syntax error, which for `timestamp`
-    /// and `time` leaves out `without time zone`.
-    pub(crate) const fn input_name(self) -> &'static str {
-        match self {
-            Self::Timestamp => "timestamp",
-            Self::Time => "time",
-            other => other.name(),
-        }
-    }
-}
-
-impl CastTarget {
-    /// The type without its modifier.
-    #[must_use]
-    pub const fn pg_type(self) -> PgType {
-        match self {
-            Self::Boolean => PgType::Boolean,
-            Self::Smallint => PgType::Smallint,
-            Self::Integer => PgType::Integer,
-            Self::Bigint => PgType::Bigint,
-            Self::Numeric(_) => PgType::Numeric,
-            Self::Text => PgType::Text,
-            Self::Varchar(_) => PgType::Varchar,
-            Self::Bpchar(_) => PgType::Bpchar,
-            Self::Date => PgType::Date,
-            Self::Timestamp(_) => PgType::Timestamp,
-            Self::TimestampTz(_) => PgType::TimestampTz,
-            Self::Time(_) => PgType::Time,
-            Self::TimeTz(_) => PgType::TimeTz,
-            Self::Jsonb => PgType::Jsonb,
-            Self::Uuid => PgType::Uuid,
-            Self::Interval(_) => PgType::Interval,
-        }
     }
 }
 
@@ -250,19 +106,19 @@ pub enum CastValue {
 pub enum CastError {
     /// Text the target's input function cannot read.
     #[error("invalid input syntax for type {}", .0.input_name())]
-    InvalidInputSyntax(PgType),
+    InvalidInputSyntax(BuiltinType),
     /// Text the integer input function reads as a number beyond the type.
-    #[error("value is out of range for type {0}")]
-    ValueOutOfRange(PgType),
+    #[error("value is out of range for type {}", .0.diagnostic_name())]
+    ValueOutOfRange(BuiltinType),
     /// A value the cast to an integer type finds beyond the type.
-    #[error("{0} out of range")]
-    OutOfRange(PgType),
+    #[error("{} out of range", .0.diagnostic_name())]
+    OutOfRange(BuiltinType),
     /// A `NaN` cast to an integer type.
-    #[error("cannot convert NaN to {0}")]
-    CannotConvertNaN(PgType),
+    #[error("cannot convert NaN to {}", .0.diagnostic_name())]
+    CannotConvertNaN(BuiltinType),
     /// An infinite `numeric` cast to an integer type.
-    #[error("cannot convert infinity to {0}")]
-    CannotConvertInfinity(PgType),
+    #[error("cannot convert infinity to {}", .0.diagnostic_name())]
+    CannotConvertInfinity(BuiltinType),
     /// A value beyond the precision of `numeric(p, s)` after rounding to its scale, or an
     /// infinity cast to it.
     #[error("numeric field overflow")]
@@ -295,21 +151,21 @@ pub enum CastError {
     #[error("cannot convert infinite interval to time")]
     CannotConvertInfiniteIntervalToTime,
     /// A value of a type with no cast to the target.
-    #[error("cannot cast type {from} to {to}")]
+    #[error("cannot cast type {} to {}", .from.diagnostic_name(), .to.diagnostic_name())]
     CannotCast {
         /// The value's type.
-        from: PgType,
+        from: BuiltinType,
         /// The target's type.
-        to: PgType,
+        to: BuiltinType,
     },
     /// A `jsonb` of a kind the cast to a scalar type cannot take, a `null` aside, which casts
     /// to `NULL`.
-    #[error("cannot cast jsonb {from} to type {to}")]
+    #[error("cannot cast jsonb {from} to type {}", .to.diagnostic_name())]
     CannotCastJsonb {
         /// The kind of the `jsonb`.
         from: JsonbKind,
         /// The target's type.
-        to: PgType,
+        to: BuiltinType,
     },
     /// Text `jsonb_in` cannot read, any number in it aside, whose refusal is `numeric_in`'s.
     #[error(transparent)]
@@ -356,49 +212,49 @@ pub enum CastError {
 ///
 /// ```
 /// use sql_values::postgres::{
-///     CastError, CastTarget, CharLength, IntervalFields, IntervalTypmod, Literal, NumericTypmod,
-///     PgType, cast_literal,
+///     CastError, BuiltinType, CharLength, IntervalFields, IntervalTypmod, Literal, NumericTypmod,
+///     cast_literal,
 /// };
 ///
 /// let cast = |literal, target| cast_literal(literal, target).map(|value| value.to_string());
 /// let length = |n| CharLength::new(n);
 ///
-/// assert_eq!(cast(Literal::Number("2.5"), CastTarget::Integer).unwrap(), "3");
-/// assert_eq!(cast(Literal::Number("-2.5"), CastTarget::Integer).unwrap(), "-3");
-/// assert_eq!(cast(Literal::Number("1e2"), CastTarget::Integer).unwrap(), "100");
-/// assert_eq!(cast(Literal::Number("2.5"), CastTarget::Smallint).unwrap(), "3");
+/// assert_eq!(cast(Literal::Number("2.5"), BuiltinType::Integer).unwrap(), "3");
+/// assert_eq!(cast(Literal::Number("-2.5"), BuiltinType::Integer).unwrap(), "-3");
+/// assert_eq!(cast(Literal::Number("1e2"), BuiltinType::Integer).unwrap(), "100");
+/// assert_eq!(cast(Literal::Number("2.5"), BuiltinType::Smallint).unwrap(), "3");
 /// assert_eq!(
-///     cast(Literal::Number("32768"), CastTarget::Smallint),
-///     Err(CastError::OutOfRange(PgType::Smallint)),
+///     cast(Literal::Number("32768"), BuiltinType::Smallint),
+///     Err(CastError::OutOfRange(BuiltinType::Smallint)),
 /// );
 /// assert_eq!(
-///     cast(Literal::Quoted("2.5"), CastTarget::Integer),
-///     Err(CastError::InvalidInputSyntax(PgType::Integer)),
+///     cast(Literal::Quoted("2.5"), BuiltinType::Integer),
+///     Err(CastError::InvalidInputSyntax(BuiltinType::Integer)),
 /// );
 ///
-/// assert_eq!(cast(Literal::Quoted("abc"), CastTarget::Bpchar(length(2))).unwrap(), "ab");
-/// assert_eq!(cast(Literal::Quoted("ab"), CastTarget::Bpchar(length(4))).unwrap(), "ab  ");
-/// assert_eq!(cast(Literal::Quoted("ab"), CastTarget::Varchar(length(1))).unwrap(), "a");
-/// assert_eq!(cast(Literal::Quoted("abc  "), CastTarget::Varchar(length(3))).unwrap(), "abc");
+/// assert_eq!(cast(Literal::Quoted("abc"), BuiltinType::Bpchar(length(2))).unwrap(), "ab");
+/// assert_eq!(cast(Literal::Quoted("ab"), BuiltinType::Bpchar(length(4))).unwrap(), "ab  ");
+/// assert_eq!(cast(Literal::Quoted("ab"), BuiltinType::Varchar(length(1))).unwrap(), "a");
+/// assert_eq!(cast(Literal::Quoted("abc  "), BuiltinType::Varchar(length(3))).unwrap(), "abc");
 ///
-/// let numeric_4_1 = CastTarget::Numeric(NumericTypmod::new(4, 1));
+/// let numeric_4_1 = BuiltinType::Numeric(NumericTypmod::new(4, 1));
 /// assert_eq!(cast(Literal::Quoted("12.345"), numeric_4_1).unwrap(), "12.3");
 /// assert_eq!(cast(Literal::Number("12.345"), numeric_4_1).unwrap(), "12.3");
 ///
-/// assert_eq!(cast(Literal::Quoted("yes"), CastTarget::Boolean).unwrap(), "t");
+/// assert_eq!(cast(Literal::Quoted("yes"), BuiltinType::Boolean).unwrap(), "t");
 ///
-/// assert_eq!(cast(Literal::Quoted("2026-01-01 23:00"), CastTarget::Date).unwrap(), "2026-01-01");
+/// assert_eq!(cast(Literal::Quoted("2026-01-01 23:00"), BuiltinType::Date).unwrap(), "2026-01-01");
 /// assert_eq!(
-///     cast(Literal::Quoted("2026-01-01T23:00:00+05"), CastTarget::Date).unwrap(),
+///     cast(Literal::Quoted("2026-01-01T23:00:00+05"), BuiltinType::Date).unwrap(),
 ///     "2026-01-01",
 /// );
 /// assert_eq!(
-///     cast(Literal::Quoted("2026-01-01 23:00:00.6"), CastTarget::Timestamp(Some(0))).unwrap(),
+///     cast(Literal::Quoted("2026-01-01 23:00:00.6"), BuiltinType::Timestamp(Some(0))).unwrap(),
 ///     "2026-01-01 23:00:01",
 /// );
-/// assert_eq!(cast(Literal::Quoted("today"), CastTarget::Date), Err(CastError::Unsupported));
+/// assert_eq!(cast(Literal::Quoted("today"), BuiltinType::Date), Err(CastError::Unsupported));
 ///
-/// let instant = CastTarget::TimestampTz(None);
+/// let instant = BuiltinType::TimestampTz(None);
 /// assert_eq!(
 ///     cast(Literal::Quoted("2030-01-01 00:00:00+02"), instant).unwrap(),
 ///     "2029-12-31 22:00:00+00",
@@ -409,27 +265,30 @@ pub enum CastError {
 /// );
 ///
 /// assert_eq!(
-///     cast(Literal::Quoted(r#"{"b": 1, "a": 2.50}"#), CastTarget::Jsonb).unwrap(),
+///     cast(Literal::Quoted(r#"{"b": 1, "a": 2.50}"#), BuiltinType::Jsonb).unwrap(),
 ///     r#"{"a": 2.50, "b": 1}"#,
 /// );
-/// assert_eq!(cast(Literal::Number("1"), CastTarget::Jsonb), Err(CastError::CannotCast {
-///     from: PgType::Integer,
-///     to: PgType::Jsonb,
+/// assert_eq!(cast(Literal::Number("1"), BuiltinType::Jsonb), Err(CastError::CannotCast {
+///     from: BuiltinType::Integer,
+///     to: BuiltinType::Jsonb,
 /// }));
 ///
 /// assert_eq!(
-///     cast(Literal::Quoted("{A0EEBC999C0B4EF8BB6D6BB9BD380A11}"), CastTarget::Uuid).unwrap(),
+///     cast(Literal::Quoted("{A0EEBC999C0B4EF8BB6D6BB9BD380A11}"), BuiltinType::Uuid).unwrap(),
 ///     "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
 /// );
 ///
 /// let minute = IntervalTypmod::new(Some(IntervalFields::Minute), None).unwrap();
-/// assert_eq!(cast(Literal::Quoted("1.75"), CastTarget::Interval(minute)).unwrap(), "00:01:00");
+/// assert_eq!(cast(Literal::Quoted("1.75"), BuiltinType::Interval(minute)).unwrap(), "00:01:00");
 /// assert_eq!(
-///     cast(Literal::Quoted("178956971 years"), CastTarget::Interval(minute)),
+///     cast(Literal::Quoted("178956971 years"), BuiltinType::Interval(minute)),
 ///     Err(CastError::IntervalOutOfRange),
 /// );
 /// ```
-pub fn cast_literal(literal: Literal<'_>, target: CastTarget) -> Result<CastValue, CastError> {
+pub fn cast_literal(literal: Literal<'_>, target: BuiltinType) -> Result<CastValue, CastError> {
+    if !target.supports_cast() {
+        return Err(CastError::Unsupported);
+    }
     match literal {
         Literal::Quoted(text) => cast_quoted(text, target),
         Literal::Number(text) => cast_non_null(number_constant(text)?, target),
@@ -489,8 +348,8 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 ///
 /// ```
 /// use sql_values::postgres::{
-///     CastError, CastTarget, CastValue, IntervalFields, IntervalTypmod, JsonbKind, PgInterval,
-///     PgJsonb, PgNumeric, PgTime, PgTimestamp, PgType, cast_value, parse_interval,
+///     CastError, BuiltinType, CastValue, IntervalFields, IntervalTypmod, JsonbKind, PgInterval,
+///     PgJsonb, PgNumeric, PgTime, PgTimestamp, cast_value, parse_interval,
 /// };
 ///
 /// let cast = |value, target| {
@@ -498,58 +357,61 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 /// };
 /// let some = |text: &str| Ok(Some(text.to_owned()));
 ///
-/// assert_eq!(cast(CastValue::Integer(1), CastTarget::Boolean), some("t"));
+/// assert_eq!(cast(CastValue::Integer(1), BuiltinType::Boolean), some("t"));
 /// assert_eq!(
-///     cast(CastValue::Bigint(1), CastTarget::Boolean),
-///     Err(CastError::CannotCast { from: PgType::Bigint, to: PgType::Boolean }),
+///     cast(CastValue::Bigint(1), BuiltinType::Boolean),
+///     Err(CastError::CannotCast { from: BuiltinType::Bigint, to: BuiltinType::Boolean }),
 /// );
-/// assert_eq!(cast(CastValue::Boolean(true), CastTarget::Text), some("true"));
+/// assert_eq!(cast(CastValue::Boolean(true), BuiltinType::Text), some("true"));
 /// let half = PgNumeric::parse("-2.5").unwrap();
-/// assert_eq!(cast(CastValue::Numeric(half), CastTarget::Smallint), some("-3"));
+/// assert_eq!(cast(CastValue::Numeric(half), BuiltinType::Smallint), some("-3"));
 /// assert_eq!(
-///     cast(CastValue::Numeric(PgNumeric::NAN), CastTarget::Integer),
-///     Err(CastError::CannotConvertNaN(PgType::Integer)),
+///     cast(CastValue::Numeric(PgNumeric::NAN), BuiltinType::Integer),
+///     Err(CastError::CannotConvertNaN(BuiltinType::Integer)),
 /// );
 /// assert_eq!(
-///     cast(CastValue::Integer(40_000), CastTarget::Smallint),
-///     Err(CastError::OutOfRange(PgType::Smallint)),
+///     cast(CastValue::Integer(40_000), BuiltinType::Smallint),
+///     Err(CastError::OutOfRange(BuiltinType::Smallint)),
 /// );
 /// assert_eq!(
-///     cast(CastValue::Text("x".into()), CastTarget::Boolean),
-///     Err(CastError::InvalidInputSyntax(PgType::Boolean)),
+///     cast(CastValue::Text("x".into()), BuiltinType::Boolean),
+///     Err(CastError::InvalidInputSyntax(BuiltinType::Boolean)),
 /// );
 ///
 /// let jsonb = |text| CastValue::Jsonb(PgJsonb::parse(text).unwrap());
-/// assert_eq!(cast(jsonb("1.5"), CastTarget::Integer), some("2"));
-/// assert_eq!(cast(jsonb("null"), CastTarget::Integer), Ok(None));
+/// assert_eq!(cast(jsonb("1.5"), BuiltinType::Integer), some("2"));
+/// assert_eq!(cast(jsonb("null"), BuiltinType::Integer), Ok(None));
 /// assert_eq!(
-///     cast(jsonb("[1]"), CastTarget::Numeric(None)),
-///     Err(CastError::CannotCastJsonb { from: JsonbKind::Array, to: PgType::Numeric }),
+///     cast(jsonb("[1]"), BuiltinType::Numeric(None)),
+///     Err(CastError::CannotCastJsonb { from: JsonbKind::Array, to: BuiltinType::Numeric(None) }),
 /// );
 ///
 /// let late = PgTime::from_hms_micro(23, 59, 59, 990_000).unwrap();
-/// assert_eq!(cast(CastValue::Time(late), CastTarget::Time(Some(1))), some("24:00:00"));
+/// assert_eq!(cast(CastValue::Time(late), BuiltinType::Time(Some(1))), some("24:00:00"));
 /// let endless = CastValue::Timestamp(PgTimestamp::INFINITY);
-/// assert_eq!(cast(endless, CastTarget::Time(None)), Ok(None));
+/// assert_eq!(cast(endless, BuiltinType::Time(None)), Ok(None));
 ///
-/// let hour = CastTarget::Interval(IntervalTypmod::new(Some(IntervalFields::Hour), None).unwrap());
+/// let hour = BuiltinType::Interval(IntervalTypmod::new(Some(IntervalFields::Hour), None).unwrap());
 /// let span = CastValue::Interval(parse_interval("90 minutes").unwrap());
 /// assert_eq!(cast(span, hour), some("01:00:00"));
 /// let minute = IntervalTypmod::new(Some(IntervalFields::Minute), None).unwrap();
-/// let seconds = cast_value(CastValue::Text("1.75".into()), CastTarget::Interval(minute));
+/// let seconds = cast_value(CastValue::Text("1.75".into()), BuiltinType::Interval(minute));
 /// assert_eq!(seconds.unwrap().unwrap().to_string(), "00:00:00");
 /// let span = CastValue::Interval(parse_interval("-1 days -01:00:00").unwrap());
-/// assert_eq!(cast(span, CastTarget::Time(None)), some("23:00:00"));
+/// assert_eq!(cast(span, BuiltinType::Time(None)), some("23:00:00"));
 /// assert_eq!(
-///     cast(CastValue::Interval(PgInterval::INFINITY), CastTarget::Time(None)),
+///     cast(CastValue::Interval(PgInterval::INFINITY), BuiltinType::Time(None)),
 ///     Err(CastError::CannotConvertInfiniteIntervalToTime),
 /// );
 /// ```
-pub fn cast_value(value: CastValue, target: CastTarget) -> Result<Option<CastValue>, CastError> {
+pub fn cast_value(value: CastValue, target: BuiltinType) -> Result<Option<CastValue>, CastError> {
+    if !target.supports_cast() {
+        return Err(CastError::Unsupported);
+    }
     match (value, target) {
         (CastValue::Jsonb(value), _) => cast_jsonb(value, target),
         // `timestamp_time`, which gives `NULL` for an infinity.
-        (CastValue::Timestamp(at), CastTarget::Time(precision)) => Ok(at
+        (CastValue::Timestamp(at), BuiltinType::Time(precision)) => Ok(at
             .time()
             .map(|time| CastValue::Time(time.adjust_for_typmod(precision)))),
         (value, _) => cast_non_null(value, target).map(Some),
@@ -557,42 +419,43 @@ pub fn cast_value(value: CastValue, target: CastTarget) -> Result<Option<CastVal
 }
 
 /// The cast of a `jsonb`, by `jsonb_bool`, `jsonb_numeric`, `jsonb_int*` or its output function.
-fn cast_jsonb(value: PgJsonb, target: CastTarget) -> Result<Option<CastValue>, CastError> {
+fn cast_jsonb(value: PgJsonb, target: BuiltinType) -> Result<Option<CastValue>, CastError> {
     let to = target.pg_type();
     let cannot_cast = |from| CastError::CannotCastJsonb { from, to };
     match target {
-        CastTarget::Boolean => Ok(value
+        BuiltinType::Boolean => Ok(value
             .to_bool()
             .map_err(cannot_cast)?
             .map(CastValue::Boolean)),
-        CastTarget::Smallint
-        | CastTarget::Integer
-        | CastTarget::Bigint
-        | CastTarget::Numeric(_) => value
+        BuiltinType::Smallint
+        | BuiltinType::Integer
+        | BuiltinType::Bigint
+        | BuiltinType::Numeric(_) => value
             .into_numeric()
             .map_err(cannot_cast)?
             .map(|number| cast_non_null(CastValue::Numeric(number), target))
             .transpose(),
-        CastTarget::Text | CastTarget::Varchar(_) | CastTarget::Bpchar(_) => {
+        BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_) => {
             Ok(Some(character(&value.to_string(), target)))
         }
-        CastTarget::Jsonb => Ok(Some(CastValue::Jsonb(value))),
-        CastTarget::Date
-        | CastTarget::Timestamp(_)
-        | CastTarget::TimestampTz(_)
-        | CastTarget::Time(_)
-        | CastTarget::TimeTz(_)
-        | CastTarget::Uuid
-        | CastTarget::Interval(_) => Err(CastError::CannotCast {
-            from: PgType::Jsonb,
+        BuiltinType::Jsonb => Ok(Some(CastValue::Jsonb(value))),
+        BuiltinType::Date
+        | BuiltinType::Timestamp(_)
+        | BuiltinType::TimestampTz(_)
+        | BuiltinType::Time(_)
+        | BuiltinType::TimeTz(_)
+        | BuiltinType::Uuid
+        | BuiltinType::Interval(_) => Err(CastError::CannotCast {
+            from: BuiltinType::Jsonb,
             to,
         }),
+        _ => Err(CastError::Unsupported),
     }
 }
 
 /// The cast of a value other than a `jsonb`, and other than a `timestamp` cast to `time`, which
 /// never gives `NULL`.
-fn cast_non_null(value: CastValue, target: CastTarget) -> Result<CastValue, CastError> {
+fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, CastError> {
     let cannot_cast = CastError::CannotCast {
         from: value.pg_type(),
         to: target.pg_type(),
@@ -600,37 +463,37 @@ fn cast_non_null(value: CastValue, target: CastTarget) -> Result<CastValue, Cast
     match (value, target) {
         (CastValue::Text(text), _) => cast_text(&text, target),
         // `rtrim1`, dropping the blanks `char(n)` pads with.
-        (CastValue::Bpchar(value), CastTarget::Text | CastTarget::Varchar(_)) => {
+        (CastValue::Bpchar(value), BuiltinType::Text | BuiltinType::Varchar(_)) => {
             Ok(character(value.as_text(), target))
         }
         (CastValue::Bpchar(value), _) => cast_text(value.as_str(), target),
         (
             CastValue::TimestampTz(_),
-            CastTarget::Date
-            | CastTarget::Timestamp(_)
-            | CastTarget::Time(_)
-            | CastTarget::TimeTz(_)
-            | CastTarget::Text
-            | CastTarget::Varchar(_)
-            | CastTarget::Bpchar(_),
+            BuiltinType::Date
+            | BuiltinType::Timestamp(_)
+            | BuiltinType::Time(_)
+            | BuiltinType::TimeTz(_)
+            | BuiltinType::Text
+            | BuiltinType::Varchar(_)
+            | BuiltinType::Bpchar(_),
         )
-        | (CastValue::Date(_) | CastValue::Timestamp(_), CastTarget::TimestampTz(_))
-        | (CastValue::Time(_), CastTarget::TimeTz(_)) => Err(CastError::Unsupported),
+        | (CastValue::Date(_) | CastValue::Timestamp(_), BuiltinType::TimestampTz(_))
+        | (CastValue::Time(_), BuiltinType::TimeTz(_)) => Err(CastError::Unsupported),
         // `booltext`.
         (
             CastValue::Boolean(value),
-            CastTarget::Text | CastTarget::Varchar(_) | CastTarget::Bpchar(_),
+            BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_),
         ) => Ok(character(if value { "true" } else { "false" }, target)),
-        (value, CastTarget::Text | CastTarget::Varchar(_) | CastTarget::Bpchar(_)) => {
+        (value, BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_)) => {
             Ok(character(&value.to_string(), target))
         }
-        (CastValue::Boolean(value), CastTarget::Boolean) => Ok(CastValue::Boolean(value)),
-        (CastValue::Boolean(value), CastTarget::Integer) => Ok(CastValue::Integer(value.into())),
-        (CastValue::Integer(value), CastTarget::Boolean) => Ok(CastValue::Boolean(value != 0)),
+        (CastValue::Boolean(value), BuiltinType::Boolean) => Ok(CastValue::Boolean(value)),
+        (CastValue::Boolean(value), BuiltinType::Integer) => Ok(CastValue::Integer(value.into())),
+        (CastValue::Integer(value), BuiltinType::Boolean) => Ok(CastValue::Boolean(value != 0)),
         (CastValue::Smallint(value), _) if target.takes_integer() => integer(value.into(), target),
         (CastValue::Integer(value), _) if target.takes_integer() => integer(value.into(), target),
         (CastValue::Bigint(value), _) if target.takes_integer() => integer(value, target),
-        (CastValue::Numeric(value), CastTarget::Numeric(typmod)) => numeric_typmod(value, typmod),
+        (CastValue::Numeric(value), BuiltinType::Numeric(typmod)) => numeric_typmod(value, typmod),
         (CastValue::Numeric(value), _) if target.takes_integer() => {
             let to = target.pg_type();
             if value.is_nan() {
@@ -642,34 +505,34 @@ fn cast_non_null(value: CastValue, target: CastTarget) -> Result<CastValue, Cast
                 integer(value, target)
             }
         }
-        (CastValue::Date(date), CastTarget::Date) => Ok(CastValue::Date(date)),
-        (CastValue::Date(date), CastTarget::Timestamp(precision)) => {
+        (CastValue::Date(date), BuiltinType::Date) => Ok(CastValue::Date(date)),
+        (CastValue::Date(date), BuiltinType::Timestamp(precision)) => {
             // `date2timestamp` raises only this error.
             let at = date
                 .to_timestamp()
                 .map_err(|_| CastError::DateOutOfRangeForTimestamp)?;
             Ok(CastValue::Timestamp(at.adjust_for_typmod(precision)))
         }
-        (CastValue::Timestamp(at), CastTarget::Date) => Ok(CastValue::Date(at.date())),
-        (CastValue::Timestamp(at), CastTarget::Timestamp(precision)) => {
+        (CastValue::Timestamp(at), BuiltinType::Date) => Ok(CastValue::Date(at.date())),
+        (CastValue::Timestamp(at), BuiltinType::Timestamp(precision)) => {
             Ok(CastValue::Timestamp(at.adjust_for_typmod(precision)))
         }
-        (CastValue::TimestampTz(at), CastTarget::TimestampTz(precision)) => {
+        (CastValue::TimestampTz(at), BuiltinType::TimestampTz(precision)) => {
             Ok(CastValue::TimestampTz(at.adjust_for_typmod(precision)))
         }
-        (CastValue::Time(time), CastTarget::Time(precision)) => {
+        (CastValue::Time(time), BuiltinType::Time(precision)) => {
             Ok(CastValue::Time(time.adjust_for_typmod(precision)))
         }
         // `timetz_time`, dropping the offset.
-        (CastValue::TimeTz(time), CastTarget::Time(precision)) => {
+        (CastValue::TimeTz(time), BuiltinType::Time(precision)) => {
             Ok(CastValue::Time(time.time().adjust_for_typmod(precision)))
         }
-        (CastValue::TimeTz(time), CastTarget::TimeTz(precision)) => {
+        (CastValue::TimeTz(time), BuiltinType::TimeTz(precision)) => {
             Ok(CastValue::TimeTz(time.adjust_for_typmod(precision)))
         }
-        (CastValue::Uuid(value), CastTarget::Uuid) => Ok(CastValue::Uuid(value)),
+        (CastValue::Uuid(value), BuiltinType::Uuid) => Ok(CastValue::Uuid(value)),
         // `interval_time`, the clock of the microseconds, wrapped into one day.
-        (CastValue::Interval(span), CastTarget::Time(precision)) => {
+        (CastValue::Interval(span), BuiltinType::Time(precision)) => {
             if !span.is_finite() {
                 return Err(CastError::CannotConvertInfiniteIntervalToTime);
             }
@@ -677,11 +540,11 @@ fn cast_non_null(value: CastValue, target: CastTarget) -> Result<CastValue, Cast
                 .expect("a remainder of a day is a time");
             Ok(CastValue::Time(time.adjust_for_typmod(precision)))
         }
-        (CastValue::Interval(span), CastTarget::Interval(typmod)) => {
+        (CastValue::Interval(span), BuiltinType::Interval(typmod)) => {
             interval_value(span.adjust_for_typmod(typmod))
         }
         // `time_interval`.
-        (CastValue::Time(time), CastTarget::Interval(typmod)) => {
+        (CastValue::Time(time), BuiltinType::Interval(typmod)) => {
             let span = PgInterval {
                 months: 0,
                 days: 0,
@@ -693,7 +556,7 @@ fn cast_non_null(value: CastValue, target: CastTarget) -> Result<CastValue, Cast
     }
 }
 
-impl CastTarget {
+impl BuiltinType {
     /// Whether the target is an integer type or `numeric`, which every integer type casts to.
     const fn takes_integer(self) -> bool {
         matches!(
@@ -705,31 +568,31 @@ impl CastTarget {
 
 impl CastValue {
     /// The value's type, `text` for a `varchar`.
-    const fn pg_type(&self) -> PgType {
+    const fn pg_type(&self) -> BuiltinType {
         match self {
-            Self::Boolean(_) => PgType::Boolean,
-            Self::Smallint(_) => PgType::Smallint,
-            Self::Integer(_) => PgType::Integer,
-            Self::Bigint(_) => PgType::Bigint,
-            Self::Numeric(_) => PgType::Numeric,
-            Self::Text(_) => PgType::Text,
-            Self::Bpchar(_) => PgType::Bpchar,
-            Self::Date(_) => PgType::Date,
-            Self::Timestamp(_) => PgType::Timestamp,
-            Self::TimestampTz(_) => PgType::TimestampTz,
-            Self::Time(_) => PgType::Time,
-            Self::TimeTz(_) => PgType::TimeTz,
-            Self::Jsonb(_) => PgType::Jsonb,
-            Self::Uuid(_) => PgType::Uuid,
-            Self::Interval(_) => PgType::Interval,
+            Self::Boolean(_) => BuiltinType::Boolean,
+            Self::Smallint(_) => BuiltinType::Smallint,
+            Self::Integer(_) => BuiltinType::Integer,
+            Self::Bigint(_) => BuiltinType::Bigint,
+            Self::Numeric(_) => BuiltinType::Numeric(None),
+            Self::Text(_) => BuiltinType::Text,
+            Self::Bpchar(_) => BuiltinType::Bpchar(None),
+            Self::Date(_) => BuiltinType::Date,
+            Self::Timestamp(_) => BuiltinType::Timestamp(None),
+            Self::TimestampTz(_) => BuiltinType::TimestampTz(None),
+            Self::Time(_) => BuiltinType::Time(None),
+            Self::TimeTz(_) => BuiltinType::TimeTz(None),
+            Self::Jsonb(_) => BuiltinType::Jsonb,
+            Self::Uuid(_) => BuiltinType::Uuid,
+            Self::Interval(_) => BuiltinType::Interval(super::IntervalTypmod::UNMODIFIED),
         }
     }
 }
 
 /// The integer narrowings `int82`, `int84` and `int42`, or `int*_numeric` and the `numeric()`
-/// length coercion, of an integer to a target that [`CastTarget::takes_integer`].
-fn integer(value: i64, target: CastTarget) -> Result<CastValue, CastError> {
-    if let CastTarget::Numeric(typmod) = target {
+/// length coercion, of an integer to a target that [`BuiltinType::takes_integer`].
+fn integer(value: i64, target: BuiltinType) -> Result<CastValue, CastError> {
+    if let BuiltinType::Numeric(typmod) = target {
         return numeric_typmod(PgNumeric::from(value), typmod);
     }
     IntegerType::try_from(target)
@@ -745,7 +608,7 @@ fn numeric_input(text: &str) -> Result<PgNumeric, CastError> {
 /// The cast error of a refusal by `numeric_in`, which raises only a syntax error or an overflow.
 fn numeric_input_error(error: NumericError) -> CastError {
     if error == NumericError::InvalidInputSyntax {
-        CastError::InvalidInputSyntax(PgType::Numeric)
+        CastError::InvalidInputSyntax(BuiltinType::Numeric(None))
     } else {
         CastError::NumericFormatOverflow
     }
@@ -762,7 +625,9 @@ fn jsonb_input_error(error: JsonbError) -> CastError {
 /// An interval, its refusal as the cast error.
 fn interval_value(span: Result<PgInterval, IntervalError>) -> Result<CastValue, CastError> {
     span.map(CastValue::Interval).map_err(|error| match error {
-        IntervalError::InvalidSyntax => CastError::InvalidInputSyntax(PgType::Interval),
+        IntervalError::InvalidSyntax => {
+            CastError::InvalidInputSyntax(BuiltinType::Interval(super::IntervalTypmod::UNMODIFIED))
+        }
         IntervalError::FieldValueOutOfRange => CastError::IntervalFieldValueOutOfRange,
         IntervalError::OutOfRange => CastError::IntervalOutOfRange,
         IntervalError::DivisionByZero => unreachable!("no cast divides an interval"),
@@ -848,9 +713,9 @@ fn scan_decinteger(bytes: &[u8]) -> usize {
 /// The cast of an unknown literal, which reads it as [`cast_text`] does a `text` value, except
 /// that `coerce_type` hands `interval_in` the target's modifier, so the fields of an interval
 /// type pick the unit of a bare number, as in `interval '90' minute`.
-fn cast_quoted(text: &str, target: CastTarget) -> Result<CastValue, CastError> {
+fn cast_quoted(text: &str, target: BuiltinType) -> Result<CastValue, CastError> {
     match target {
-        CastTarget::Interval(typmod) if !text.contains('\0') => {
+        BuiltinType::Interval(typmod) if !text.contains('\0') => {
             interval_value(parse_interval_typmod(text, typmod))
         }
         _ => cast_text(text, target),
@@ -859,44 +724,49 @@ fn cast_quoted(text: &str, target: CastTarget) -> Result<CastValue, CastError> {
 
 /// The I/O coercion of a `text` value, the target's input function without a modifier followed
 /// by the length coercion.
-fn cast_text(text: &str, target: CastTarget) -> Result<CastValue, CastError> {
+fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError> {
     // A string never holds NUL, which ends a C string.
     if text.contains('\0') {
         return Err(CastError::Unsupported);
     }
     match target {
-        CastTarget::Boolean => bool_in(text).map(CastValue::Boolean),
-        CastTarget::Smallint => int_input(text, IntegerType::Smallint),
-        CastTarget::Integer => int_input(text, IntegerType::Integer),
-        CastTarget::Bigint => int_input(text, IntegerType::Bigint),
-        CastTarget::Numeric(typmod) => numeric_typmod(numeric_input(text)?, typmod),
-        CastTarget::Text | CastTarget::Varchar(_) | CastTarget::Bpchar(_) => {
+        BuiltinType::Boolean => bool_in(text).map(CastValue::Boolean),
+        BuiltinType::Smallint => int_input(text, IntegerType::Smallint),
+        BuiltinType::Integer => int_input(text, IntegerType::Integer),
+        BuiltinType::Bigint => int_input(text, IntegerType::Bigint),
+        BuiltinType::Numeric(typmod) => numeric_typmod(numeric_input(text)?, typmod),
+        BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_) => {
             Ok(character(text, target))
         }
-        CastTarget::Date => PgDate::parse(text, InputContext::new())
+        BuiltinType::Date => PgDate::parse(text, InputContext::new())
             .map(CastValue::Date)
             .map_err(datetime_error),
-        CastTarget::Timestamp(precision) => PgTimestamp::parse(text, InputContext::new())
+        BuiltinType::Timestamp(precision) => PgTimestamp::parse(text, InputContext::new())
             .map(|at| CastValue::Timestamp(at.adjust_for_typmod(precision)))
             .map_err(datetime_error),
-        CastTarget::TimestampTz(precision) => PgTimestampTz::parse(text, InputContext::new())
+        BuiltinType::TimestampTz(precision) => PgTimestampTz::parse(text, InputContext::new())
             .map(|at| CastValue::TimestampTz(at.adjust_for_typmod(precision)))
             .map_err(datetime_error),
-        CastTarget::Time(precision) => PgTime::parse(text, InputContext::new())
+        BuiltinType::Time(precision) => PgTime::parse(text, InputContext::new())
             .map(|time| CastValue::Time(time.adjust_for_typmod(precision)))
             .map_err(datetime_error),
-        CastTarget::TimeTz(precision) => PgTimeTz::parse(text, InputContext::new())
+        BuiltinType::TimeTz(precision) => PgTimeTz::parse(text, InputContext::new())
             .map(|time| CastValue::TimeTz(time.adjust_for_typmod(precision)))
             .map_err(datetime_error),
-        CastTarget::Jsonb => PgJsonb::parse(text)
+        BuiltinType::Jsonb => PgJsonb::parse(text)
             .map(CastValue::Jsonb)
             .map_err(jsonb_input_error),
-        CastTarget::Uuid => PgUuid::parse(text)
-            .map(CastValue::Uuid)
-            .map_err(|UuidError::InvalidInputSyntax| CastError::InvalidInputSyntax(PgType::Uuid)),
-        CastTarget::Interval(typmod) => {
+        BuiltinType::Uuid => {
+            PgUuid::parse(text)
+                .map(CastValue::Uuid)
+                .map_err(|UuidError::InvalidInputSyntax| {
+                    CastError::InvalidInputSyntax(BuiltinType::Uuid)
+                })
+        }
+        BuiltinType::Interval(typmod) => {
             interval_value(parse_interval(text).and_then(|span| span.adjust_for_typmod(typmod)))
         }
+        _ => Err(CastError::Unsupported),
     }
 }
 
@@ -910,17 +780,17 @@ fn numeric_typmod(value: PgNumeric, typmod: Option<NumericTypmod>) -> Result<Cas
 
 /// The `varchar()` or `bpchar()` length coercion of an explicit cast, which truncates to the
 /// length and, for `char(n)`, pads with blanks.
-fn character(text: &str, target: CastTarget) -> CastValue {
+fn character(text: &str, target: BuiltinType) -> CastValue {
     match target {
-        CastTarget::Varchar(Some(length)) => CastValue::Text(clip(text, length).into()),
-        CastTarget::Bpchar(Some(length)) => {
+        BuiltinType::Varchar(Some(length)) => CastValue::Text(clip(text, length).into()),
+        BuiltinType::Bpchar(Some(length)) => {
             let clipped = clip(text, length);
             let mut padded = String::from(clipped);
             let blanks = length.0 - clipped.chars().count();
             padded.extend(core::iter::repeat_n(' ', blanks));
             CastValue::Bpchar(PgBpchar::new(padded))
         }
-        CastTarget::Bpchar(None) => CastValue::Bpchar(PgBpchar::new(String::from(text))),
+        BuiltinType::Bpchar(None) => CastValue::Bpchar(PgBpchar::new(String::from(text))),
         _ => CastValue::Text(text.into()),
     }
 }
@@ -963,7 +833,7 @@ fn bool_in(text: &str) -> Result<bool, CastError> {
         [b'o' | b'O', _, ..] if abbreviates(b"off") => false,
         b"1" => true,
         b"0" => false,
-        _ => return Err(CastError::InvalidInputSyntax(PgType::Boolean)),
+        _ => return Err(CastError::InvalidInputSyntax(BuiltinType::Boolean)),
     };
     Ok(value)
 }

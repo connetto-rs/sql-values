@@ -300,6 +300,21 @@ pub struct IntervalTypmod {
 const MAX_INTERVAL_PRECISION: u8 = 6;
 
 impl IntervalTypmod {
+    /// Preserves every field without rounding fractional seconds.
+    pub const UNMODIFIED: Self = Self {
+        fields: None,
+        precision: None,
+    };
+
+    /// The catalog representation of the modifier.
+    pub(crate) fn catalog_typmod(self) -> i32 {
+        if self.fields.is_none() && self.precision.is_none() {
+            -1
+        } else {
+            (i32::from(self.range()) << 16) | self.precision.map_or(0xffff, i32::from)
+        }
+    }
+
     /// `intervaltypmodin`, clamping a precision above six as PostgreSQL does, or `None` for a
     /// precision after fields not ending in `SECOND`.
     ///
@@ -327,6 +342,32 @@ impl IntervalTypmod {
             Some(fields) => fields.range(),
             None => INTERVAL_FULL_RANGE,
         }
+    }
+}
+
+impl fmt::Display for IntervalTypmod {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(fields) = self.fields {
+            formatter.write_str(match fields {
+                IntervalFields::Year => " year",
+                IntervalFields::Month => " month",
+                IntervalFields::Day => " day",
+                IntervalFields::Hour => " hour",
+                IntervalFields::Minute => " minute",
+                IntervalFields::Second => " second",
+                IntervalFields::YearToMonth => " year to month",
+                IntervalFields::DayToHour => " day to hour",
+                IntervalFields::DayToMinute => " day to minute",
+                IntervalFields::DayToSecond => " day to second",
+                IntervalFields::HourToMinute => " hour to minute",
+                IntervalFields::HourToSecond => " hour to second",
+                IntervalFields::MinuteToSecond => " minute to second",
+            })?;
+        }
+        if let Some(precision) = self.precision {
+            write!(formatter, "({precision})")?;
+        }
+        Ok(())
     }
 }
 

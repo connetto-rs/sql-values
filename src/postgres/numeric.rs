@@ -97,6 +97,18 @@ pub struct NumericTypmod {
 }
 
 impl NumericTypmod {
+    /// The total decimal precision.
+    #[must_use]
+    pub const fn precision(self) -> u16 {
+        self.precision
+    }
+
+    /// The decimal scale, which may be negative.
+    #[must_use]
+    pub const fn scale(self) -> i16 {
+        self.scale
+    }
+
     /// `numerictypmodin`, or `None` for a precision outside `1..=1000` or a scale outside
     /// `-1000..=1000`. `numeric(p)` is a scale of `0`.
     ///

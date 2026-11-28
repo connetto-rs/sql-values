@@ -15,7 +15,7 @@ use diesel::{
     result::Error as DieselError,
     sql_types::{Bool, Integer, Nullable, Text},
 };
-use sql_values::postgres::{CastError, JsonbError, JsonbKind, PgType};
+use sql_values::postgres::{BuiltinType, CastError, JsonbError, JsonbKind};
 
 use crate::{exit_slot::ExitSlot, postgres};
 
@@ -121,22 +121,22 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
             .to_owned(),
     };
     let types = [
-        PgType::Boolean,
-        PgType::Smallint,
-        PgType::Integer,
-        PgType::Bigint,
-        PgType::Numeric,
-        PgType::Text,
-        PgType::Varchar,
-        PgType::Bpchar,
-        PgType::Date,
-        PgType::Timestamp,
-        PgType::TimestampTz,
-        PgType::Time,
-        PgType::TimeTz,
-        PgType::Jsonb,
-        PgType::Uuid,
-        PgType::Interval,
+        BuiltinType::Boolean,
+        BuiltinType::Smallint,
+        BuiltinType::Integer,
+        BuiltinType::Bigint,
+        BuiltinType::Numeric(None),
+        BuiltinType::Text,
+        BuiltinType::Varchar(None),
+        BuiltinType::Bpchar(None),
+        BuiltinType::Date,
+        BuiltinType::Timestamp(None),
+        BuiltinType::TimestampTz(None),
+        BuiltinType::Time(None),
+        BuiltinType::TimeTz(None),
+        BuiltinType::Jsonb,
+        BuiltinType::Uuid,
+        BuiltinType::Interval(sql_values::postgres::IntervalTypmod::UNMODIFIED),
     ];
     let mut errors = vec![
         CastError::MalformedArrayLiteral,

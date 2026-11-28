@@ -4,9 +4,9 @@
 //! element by element.
 //!
 //! ```
-//! use sql_values::postgres::{ArrayDim, CastTarget, PgArray, PgValue};
+//! use sql_values::postgres::{ArrayDim, BuiltinType, PgArray, PgValue};
 //!
-//! let array = PgArray::parse("{1,2,NULL}", CastTarget::Integer).unwrap();
+//! let array = PgArray::parse("{1,2,NULL}", BuiltinType::Integer).unwrap();
 //! assert_eq!(array.to_string(), "{1,2,NULL}");
 //! assert_eq!(array.dims(), &[ArrayDim::new(1, 3).unwrap()]);
 //! assert_eq!(
@@ -34,7 +34,8 @@ use core::{
 };
 
 use super::{
-    cast::{CastError, CastTarget, CastValue, Literal, cast_literal, cast_value, is_pg_space},
+    BuiltinType,
+    cast::{CastError, CastValue, Literal, cast_literal, cast_value, is_pg_space},
     integer::IntegerType,
     value::PgValue,
 };
@@ -195,12 +196,12 @@ impl PgArray {
     /// from the text's `[l:u]` items or from the nesting.
     ///
     /// ```
-    /// use sql_values::postgres::{CastError, CastTarget, PgArray};
+    /// use sql_values::postgres::{CastError, BuiltinType, PgArray};
     ///
-    /// let array = PgArray::parse("[0:1]={1,2}", CastTarget::Integer).unwrap();
+    /// let array = PgArray::parse("[0:1]={1,2}", BuiltinType::Integer).unwrap();
     /// assert_eq!(array.to_string(), "[0:1]={1,2}");
     /// assert_eq!(
-    ///     PgArray::parse("{1,2}x", CastTarget::Integer),
+    ///     PgArray::parse("{1,2}x", BuiltinType::Integer),
     ///     Err(CastError::MalformedArrayLiteral),
     /// );
     /// ```
@@ -210,7 +211,7 @@ impl PgArray {
     /// The [`CastError`] PostgreSQL's `array_in` raises, the error the element's input function
     /// raises for an element, or [`CastError::Unsupported`] for an element type this crate does
     /// not hold.
-    pub fn parse(text: &str, element: CastTarget) -> Result<Self, CastError> {
+    pub fn parse(text: &str, element: BuiltinType) -> Result<Self, CastError> {
         supported(element)?;
         let chars: Vec<char> = text.chars().collect();
         let mut at = 0;
@@ -336,29 +337,29 @@ impl PgArray {
     /// a `jsonb` `null` cast to `NULL`, and the dimensions kept.
     ///
     /// ```
-    /// use sql_values::postgres::{CastError, CastTarget, PgArray};
+    /// use sql_values::postgres::{CastError, BuiltinType, PgArray};
     ///
-    /// let array = PgArray::parse("{1.5}", CastTarget::Numeric(None)).unwrap();
-    /// assert_eq!(array.cast(CastTarget::Integer).unwrap().to_string(), "{2}");
+    /// let array = PgArray::parse("{1.5}", BuiltinType::Numeric(None)).unwrap();
+    /// assert_eq!(array.cast(BuiltinType::Integer).unwrap().to_string(), "{2}");
     /// assert_eq!(
-    ///     PgArray::parse("{1}", CastTarget::Integer)
+    ///     PgArray::parse("{1}", BuiltinType::Integer)
     ///         .unwrap()
-    ///         .cast(CastTarget::Bpchar(None)),
+    ///         .cast(BuiltinType::Bpchar(None)),
     ///     Err(CastError::Unsupported),
     /// );
     ///
-    /// let documents = PgArray::parse(r#"{"{\"b\":1,\"a\":2}",null,"\"x\""}"#, CastTarget::Jsonb);
+    /// let documents = PgArray::parse(r#"{"{\"b\":1,\"a\":2}",null,"\"x\""}"#, BuiltinType::Jsonb);
     /// let documents = documents.unwrap();
     /// assert_eq!(documents.to_string(), r#"{"{\"a\": 2, \"b\": 1}",NULL,"\"x\""}"#);
-    /// let numbers = PgArray::parse(r#"{1.5,"null"}"#, CastTarget::Jsonb).unwrap();
-    /// assert_eq!(numbers.cast(CastTarget::Integer).unwrap().to_string(), "{2,NULL}");
+    /// let numbers = PgArray::parse(r#"{1.5,"null"}"#, BuiltinType::Jsonb).unwrap();
+    /// assert_eq!(numbers.cast(BuiltinType::Integer).unwrap().to_string(), "{2,NULL}");
     /// ```
     ///
     /// # Errors
     ///
     /// The [`CastError`] the element's cast raises for an element, or
     /// [`CastError::Unsupported`] for an element type this crate does not hold.
-    pub fn cast(&self, element: CastTarget) -> Result<Self, CastError> {
+    pub fn cast(&self, element: BuiltinType) -> Result<Self, CastError> {
         supported(element)?;
         let elements = self
             .elements
@@ -515,7 +516,7 @@ fn element_value(value: &PgValue) -> Result<CastValue, CastError> {
 }
 
 /// The element's value, its text read by the element type's input function.
-fn read_element(text: &str, element: CastTarget) -> Result<PgValue, CastError> {
+fn read_element(text: &str, element: BuiltinType) -> Result<PgValue, CastError> {
     into_value(cast_literal(Literal::Quoted(text), element)?)
 }
 
@@ -527,15 +528,17 @@ fn into_value(value: CastValue) -> Result<PgValue, CastError> {
 
 /// `Ok` when the crate holds `element` as an array element, `CastError::Unsupported` when it
 /// does not.
-fn supported(element: CastTarget) -> Result<(), CastError> {
-    if matches!(
-        element,
-        CastTarget::Bpchar(_)
-            | CastTarget::TimestampTz(_)
-            | CastTarget::Time(_)
-            | CastTarget::TimeTz(_)
-            | CastTarget::Interval(_)
-    ) {
+fn supported(element: BuiltinType) -> Result<(), CastError> {
+    if !element.supports_cast()
+        || matches!(
+            element,
+            BuiltinType::Bpchar(_)
+                | BuiltinType::TimestampTz(_)
+                | BuiltinType::Time(_)
+                | BuiltinType::TimeTz(_)
+                | BuiltinType::Interval(_)
+        )
+    {
         Err(CastError::Unsupported)
     } else {
         Ok(())
@@ -744,7 +747,7 @@ fn read_bounded(chars: &[char], at: &mut usize) -> Result<i32, CastError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::postgres::cast::PgType;
+    use crate::postgres::BuiltinType;
 
     fn dim(lower: i32, length: u32) -> ArrayDim {
         ArrayDim::new(lower, length).expect("a bound")
@@ -789,60 +792,60 @@ mod tests {
 
     #[test]
     fn parse_reads_the_array_in_forms() {
-        let array = PgArray::parse(" { 1 , 2 } ", CastTarget::Integer).unwrap();
+        let array = PgArray::parse(" { 1 , 2 } ", BuiltinType::Integer).unwrap();
         assert_eq!(array.to_string(), "{1,2}");
         assert_eq!(
-            PgArray::parse("[0:1]={1,2}", CastTarget::Integer)
+            PgArray::parse("[0:1]={1,2}", BuiltinType::Integer)
                 .unwrap()
                 .to_string(),
             "[0:1]={1,2}"
         );
         assert_eq!(
-            PgArray::parse("{nUlL}", CastTarget::Integer)
+            PgArray::parse("{nUlL}", BuiltinType::Integer)
                 .unwrap()
                 .to_string(),
             "{NULL}"
         );
         assert_eq!(
-            PgArray::parse("{\"a b\"}", CastTarget::Text)
+            PgArray::parse("{\"a b\"}", BuiltinType::Text)
                 .unwrap()
                 .to_string(),
             "{\"a b\"}"
         );
         assert_eq!(
-            PgArray::parse(r#"{a\b}"#, CastTarget::Text)
+            PgArray::parse(r#"{a\b}"#, BuiltinType::Text)
                 .unwrap()
                 .to_string(),
             "{ab}"
         );
         assert_eq!(
-            PgArray::parse(r#"{a\ b c}"#, CastTarget::Text)
+            PgArray::parse(r#"{a\ b c}"#, BuiltinType::Text)
                 .unwrap()
                 .to_string(),
             r#"{"a b c"}"#
         );
         assert_eq!(
-            PgArray::parse("{}[1:1]", CastTarget::Integer),
+            PgArray::parse("{}[1:1]", BuiltinType::Integer),
             Err(CastError::MalformedArrayLiteral)
         );
         assert!(
-            PgArray::parse("{}", CastTarget::Integer)
+            PgArray::parse("{}", BuiltinType::Integer)
                 .unwrap()
                 .dims()
                 .is_empty()
         );
         assert!(
-            PgArray::parse("{{}}", CastTarget::Integer)
+            PgArray::parse("{{}}", BuiltinType::Integer)
                 .unwrap()
                 .dims()
                 .is_empty()
         );
         assert_eq!(
-            PgArray::parse("[1:2]=", CastTarget::Integer),
+            PgArray::parse("[1:2]=", BuiltinType::Integer),
             Err(CastError::MalformedArrayLiteral)
         );
         assert_eq!(
-            PgArray::parse("{1}", CastTarget::Bpchar(None)),
+            PgArray::parse("{1}", BuiltinType::Bpchar(None)),
             Err(CastError::Unsupported)
         );
     }
@@ -874,14 +877,14 @@ mod tests {
             ("[99999999999999999999:1]=", CastError::ArrayBoundOutOfRange),
             ("[--:1]=", CastError::MalformedArrayLiteral),
             ("[1", CastError::MalformedArrayLiteral),
-            ("{abc}", CastError::InvalidInputSyntax(PgType::Integer)),
-            ("{40000}", CastError::ValueOutOfRange(PgType::Smallint)),
+            ("{abc}", CastError::InvalidInputSyntax(BuiltinType::Integer)),
+            ("{40000}", CastError::ValueOutOfRange(BuiltinType::Smallint)),
         ];
         for (text, error) in cases {
             let target = match error {
-                CastError::InvalidInputSyntax(PgType::Integer) => CastTarget::Integer,
-                CastError::ValueOutOfRange(PgType::Smallint) => CastTarget::Smallint,
-                _ => CastTarget::Integer,
+                CastError::InvalidInputSyntax(BuiltinType::Integer) => BuiltinType::Integer,
+                CastError::ValueOutOfRange(BuiltinType::Smallint) => BuiltinType::Smallint,
+                _ => BuiltinType::Integer,
             };
             assert_eq!(
                 PgArray::parse(text, target),
@@ -893,37 +896,37 @@ mod tests {
 
     #[test]
     fn cast_casts_every_element_as_cast_value_does() {
-        let array = PgArray::parse("{1.5,NaN}", CastTarget::Numeric(None)).unwrap();
+        let array = PgArray::parse("{1.5,NaN}", BuiltinType::Numeric(None)).unwrap();
         assert_eq!(
-            array.cast(CastTarget::Integer).unwrap_err(),
-            CastError::CannotConvertNaN(PgType::Integer)
+            array.cast(BuiltinType::Integer).unwrap_err(),
+            CastError::CannotConvertNaN(BuiltinType::Integer)
         );
         assert_eq!(
-            PgArray::parse("{1.5,-2.5}", CastTarget::Numeric(None))
+            PgArray::parse("{1.5,-2.5}", BuiltinType::Numeric(None))
                 .unwrap()
-                .cast(CastTarget::Smallint)
+                .cast(BuiltinType::Smallint)
                 .unwrap()
                 .to_string(),
             "{2,-3}"
         );
         assert_eq!(
-            PgArray::parse("{40000}", CastTarget::Integer)
+            PgArray::parse("{40000}", BuiltinType::Integer)
                 .unwrap()
-                .cast(CastTarget::Smallint),
-            Err(CastError::OutOfRange(PgType::Smallint))
+                .cast(BuiltinType::Smallint),
+            Err(CastError::OutOfRange(BuiltinType::Smallint))
         );
         assert_eq!(
-            PgArray::parse("{2026-01-01}", CastTarget::Date)
+            PgArray::parse("{2026-01-01}", BuiltinType::Date)
                 .unwrap()
-                .cast(CastTarget::Timestamp(None))
+                .cast(BuiltinType::Timestamp(None))
                 .unwrap()
                 .to_string(),
             "{\"2026-01-01 00:00:00\"}"
         );
         assert_eq!(
-            PgArray::parse("{1,2}", CastTarget::Integer)
+            PgArray::parse("{1,2}", BuiltinType::Integer)
                 .unwrap()
-                .cast(CastTarget::TimestampTz(None)),
+                .cast(BuiltinType::TimestampTz(None)),
             Err(CastError::Unsupported)
         );
     }
@@ -1004,7 +1007,7 @@ mod tests {
             .unwrap()
                 < pair
         );
-        let left = PgArray::parse("{1,2}", CastTarget::Integer).unwrap();
+        let left = PgArray::parse("{1,2}", BuiltinType::Integer).unwrap();
         let right = PgArray::with_dims(
             vec![dim(1, 2)],
             vec![Some(PgValue::Integer(1)), Some(PgValue::Integer(2))],

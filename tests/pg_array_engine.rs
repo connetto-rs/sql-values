@@ -19,7 +19,7 @@ use std::{
 use diesel::PgConnection;
 use pg18::{connect, pg_order, pg_text, quoted};
 use sql_values::postgres::{
-    ArrayDim, CastError, CastTarget, CharLength, InputContext, NumericTypmod, PgArray, PgDate,
+    ArrayDim, BuiltinType, CastError, CharLength, InputContext, NumericTypmod, PgArray, PgDate,
     PgTimestamp, PgValue,
 };
 
@@ -61,31 +61,31 @@ fn check(
 }
 
 /// The array `literal` holds as `type_name`, or the panic naming the literal and the type.
-fn parsed(literal: &str, target: CastTarget, type_name: &str) -> PgArray {
+fn parsed(literal: &str, target: BuiltinType, type_name: &str) -> PgArray {
     PgArray::parse(literal, target)
         .unwrap_or_else(|error| panic!("{literal:?}::{type_name}: {error}"))
 }
 
 /// Element types and the SQL that names each.
-fn element_targets() -> Vec<(&'static str, CastTarget)> {
+fn element_targets() -> Vec<(&'static str, BuiltinType)> {
     vec![
-        ("smallint", CastTarget::Smallint),
-        ("integer", CastTarget::Integer),
-        ("bigint", CastTarget::Bigint),
-        ("numeric", CastTarget::Numeric(None)),
+        ("smallint", BuiltinType::Smallint),
+        ("integer", BuiltinType::Integer),
+        ("bigint", BuiltinType::Bigint),
+        ("numeric", BuiltinType::Numeric(None)),
         (
             "numeric(3,1)",
-            CastTarget::Numeric(Some(NumericTypmod::new(3, 1).expect("a typmod"))),
+            BuiltinType::Numeric(Some(NumericTypmod::new(3, 1).expect("a typmod"))),
         ),
-        ("text", CastTarget::Text),
+        ("text", BuiltinType::Text),
         (
             "varchar(3)",
-            CastTarget::Varchar(Some(CharLength::new(3).expect("a length"))),
+            BuiltinType::Varchar(Some(CharLength::new(3).expect("a length"))),
         ),
-        ("date", CastTarget::Date),
-        ("timestamp", CastTarget::Timestamp(None)),
-        ("boolean", CastTarget::Boolean),
-        ("uuid", CastTarget::Uuid),
+        ("date", BuiltinType::Date),
+        ("timestamp", BuiltinType::Timestamp(None)),
+        ("boolean", BuiltinType::Boolean),
+        ("uuid", BuiltinType::Uuid),
     ]
 }
 
@@ -378,45 +378,45 @@ fn pg18_prints_every_array_shape() {
 
 /// The array literals and their crate values, text under the `C` collation.
 fn ordered() -> Vec<(&'static str, String, PgArray)> {
-    let literals: &[(&str, CastTarget, &str)] = &[
-        ("{}", CastTarget::Integer, "int[]"),
-        ("{{}}", CastTarget::Integer, "int[]"),
-        ("{1}", CastTarget::Integer, "int[]"),
-        ("{1,2}", CastTarget::Integer, "int[]"),
-        ("{1,2,3}", CastTarget::Integer, "int[]"),
-        ("{0}", CastTarget::Integer, "int[]"),
-        ("{2}", CastTarget::Integer, "int[]"),
-        ("{-1}", CastTarget::Integer, "int[]"),
-        ("{10}", CastTarget::Integer, "int[]"),
-        ("{1,10}", CastTarget::Integer, "int[]"),
-        ("{NULL}", CastTarget::Integer, "int[]"),
-        ("{1,NULL}", CastTarget::Integer, "int[]"),
-        ("{NULL,1}", CastTarget::Integer, "int[]"),
-        ("{NULL,2}", CastTarget::Integer, "int[]"),
-        ("{{1,2},{3,4}}", CastTarget::Integer, "int[]"),
-        ("{{1,2},{3,5}}", CastTarget::Integer, "int[]"),
-        ("{{1}}", CastTarget::Integer, "int[]"),
-        ("{{1,2}}", CastTarget::Integer, "int[]"),
-        ("{{{1,2}}}", CastTarget::Integer, "int[]"),
-        ("[0:0]={7}", CastTarget::Integer, "int[]"),
-        ("[0:1]={1,2}", CastTarget::Integer, "int[]"),
-        ("[1:2]={1,2}", CastTarget::Integer, "int[]"),
-        ("[2:3]={1,2}", CastTarget::Integer, "int[]"),
-        ("[-2:-1]={1,2}", CastTarget::Integer, "int[]"),
-        ("{a}", CastTarget::Text, "text[]"),
-        ("{\"a\"}", CastTarget::Text, "text[]"),
-        ("{a,b}", CastTarget::Text, "text[]"),
-        ("{a,b,c}", CastTarget::Text, "text[]"),
-        ("{b}", CastTarget::Text, "text[]"),
-        ("{A}", CastTarget::Text, "text[]"),
-        ("{a b}", CastTarget::Text, "text[]"),
-        ("{\"a b\"}", CastTarget::Text, "text[]"),
-        ("{NULL}", CastTarget::Text, "text[]"),
-        ("{nUlL}", CastTarget::Text, "text[]"),
-        ("{NULL,a}", CastTarget::Text, "text[]"),
-        ("{a,NULL}", CastTarget::Text, "text[]"),
-        ("{a,a}", CastTarget::Text, "text[]"),
-        ("{\"\"}", CastTarget::Text, "text[]"),
+    let literals: &[(&str, BuiltinType, &str)] = &[
+        ("{}", BuiltinType::Integer, "int[]"),
+        ("{{}}", BuiltinType::Integer, "int[]"),
+        ("{1}", BuiltinType::Integer, "int[]"),
+        ("{1,2}", BuiltinType::Integer, "int[]"),
+        ("{1,2,3}", BuiltinType::Integer, "int[]"),
+        ("{0}", BuiltinType::Integer, "int[]"),
+        ("{2}", BuiltinType::Integer, "int[]"),
+        ("{-1}", BuiltinType::Integer, "int[]"),
+        ("{10}", BuiltinType::Integer, "int[]"),
+        ("{1,10}", BuiltinType::Integer, "int[]"),
+        ("{NULL}", BuiltinType::Integer, "int[]"),
+        ("{1,NULL}", BuiltinType::Integer, "int[]"),
+        ("{NULL,1}", BuiltinType::Integer, "int[]"),
+        ("{NULL,2}", BuiltinType::Integer, "int[]"),
+        ("{{1,2},{3,4}}", BuiltinType::Integer, "int[]"),
+        ("{{1,2},{3,5}}", BuiltinType::Integer, "int[]"),
+        ("{{1}}", BuiltinType::Integer, "int[]"),
+        ("{{1,2}}", BuiltinType::Integer, "int[]"),
+        ("{{{1,2}}}", BuiltinType::Integer, "int[]"),
+        ("[0:0]={7}", BuiltinType::Integer, "int[]"),
+        ("[0:1]={1,2}", BuiltinType::Integer, "int[]"),
+        ("[1:2]={1,2}", BuiltinType::Integer, "int[]"),
+        ("[2:3]={1,2}", BuiltinType::Integer, "int[]"),
+        ("[-2:-1]={1,2}", BuiltinType::Integer, "int[]"),
+        ("{a}", BuiltinType::Text, "text[]"),
+        ("{\"a\"}", BuiltinType::Text, "text[]"),
+        ("{a,b}", BuiltinType::Text, "text[]"),
+        ("{a,b,c}", BuiltinType::Text, "text[]"),
+        ("{b}", BuiltinType::Text, "text[]"),
+        ("{A}", BuiltinType::Text, "text[]"),
+        ("{a b}", BuiltinType::Text, "text[]"),
+        ("{\"a b\"}", BuiltinType::Text, "text[]"),
+        ("{NULL}", BuiltinType::Text, "text[]"),
+        ("{nUlL}", BuiltinType::Text, "text[]"),
+        ("{NULL,a}", BuiltinType::Text, "text[]"),
+        ("{a,NULL}", BuiltinType::Text, "text[]"),
+        ("{a,a}", BuiltinType::Text, "text[]"),
+        ("{\"\"}", BuiltinType::Text, "text[]"),
     ];
     literals
         .iter()
@@ -472,50 +472,50 @@ fn pg18_orders_and_equates_every_array_pair() {
 fn pg18_casts_every_array_to_every_element_type() {
     let length = |n| Some(CharLength::new(n).expect("a length"));
     let typmod = |p, s| Some(NumericTypmod::new(p, s).expect("a typmod"));
-    let sources: &[(&str, &str, CastTarget)] = &[
-        ("{1,2}", "int[]", CastTarget::Integer),
-        ("{40000}", "int[]", CastTarget::Integer),
-        ("{2147483647}", "int[]", CastTarget::Integer),
-        ("{-2147483648}", "int[]", CastTarget::Integer),
-        ("{NULL,2}", "int[]", CastTarget::Integer),
-        ("{{1,2},{3,4}}", "int[]", CastTarget::Integer),
-        ("[0:1][0:1]={{1,2},{3,4}}", "int[]", CastTarget::Integer),
-        ("{32767,-32768}", "smallint[]", CastTarget::Smallint),
+    let sources: &[(&str, &str, BuiltinType)] = &[
+        ("{1,2}", "int[]", BuiltinType::Integer),
+        ("{40000}", "int[]", BuiltinType::Integer),
+        ("{2147483647}", "int[]", BuiltinType::Integer),
+        ("{-2147483648}", "int[]", BuiltinType::Integer),
+        ("{NULL,2}", "int[]", BuiltinType::Integer),
+        ("{{1,2},{3,4}}", "int[]", BuiltinType::Integer),
+        ("[0:1][0:1]={{1,2},{3,4}}", "int[]", BuiltinType::Integer),
+        ("{32767,-32768}", "smallint[]", BuiltinType::Smallint),
         (
             "{9223372036854775807,-9223372036854775808}",
             "bigint[]",
-            CastTarget::Bigint,
+            BuiltinType::Bigint,
         ),
-        ("{1.5,-2.5}", "numeric[]", CastTarget::Numeric(None)),
-        ("{NaN}", "numeric[]", CastTarget::Numeric(None)),
-        ("{Infinity}", "numeric[]", CastTarget::Numeric(None)),
-        ("{12.345}", "numeric[]", CastTarget::Numeric(None)),
-        ("{1.5,abc,t,2026-01-01}", "text[]", CastTarget::Text),
-        ("{\"a b\"}", "text[]", CastTarget::Text),
-        ("{t,f}", "boolean[]", CastTarget::Boolean),
-        ("{2026-01-01,4714-11-24 BC}", "date[]", CastTarget::Date),
+        ("{1.5,-2.5}", "numeric[]", BuiltinType::Numeric(None)),
+        ("{NaN}", "numeric[]", BuiltinType::Numeric(None)),
+        ("{Infinity}", "numeric[]", BuiltinType::Numeric(None)),
+        ("{12.345}", "numeric[]", BuiltinType::Numeric(None)),
+        ("{1.5,abc,t,2026-01-01}", "text[]", BuiltinType::Text),
+        ("{\"a b\"}", "text[]", BuiltinType::Text),
+        ("{t,f}", "boolean[]", BuiltinType::Boolean),
+        ("{2026-01-01,4714-11-24 BC}", "date[]", BuiltinType::Date),
         (
             "{2026-01-01 23:00:00.6}",
             "timestamp[]",
-            CastTarget::Timestamp(None),
+            BuiltinType::Timestamp(None),
         ),
         (
             "{2026-01-01 10:00:00.5}",
             "varchar(5)[]",
-            CastTarget::Varchar(length(5)),
+            BuiltinType::Varchar(length(5)),
         ),
     ];
-    let targets: &[(&str, CastTarget)] = &[
-        ("smallint[]", CastTarget::Smallint),
-        ("integer[]", CastTarget::Integer),
-        ("bigint[]", CastTarget::Bigint),
-        ("numeric[]", CastTarget::Numeric(None)),
-        ("numeric(2,1)[]", CastTarget::Numeric(typmod(2, 1))),
-        ("text[]", CastTarget::Text),
-        ("varchar(3)[]", CastTarget::Varchar(length(3))),
-        ("date[]", CastTarget::Date),
-        ("timestamp[]", CastTarget::Timestamp(None)),
-        ("boolean[]", CastTarget::Boolean),
+    let targets: &[(&str, BuiltinType)] = &[
+        ("smallint[]", BuiltinType::Smallint),
+        ("integer[]", BuiltinType::Integer),
+        ("bigint[]", BuiltinType::Bigint),
+        ("numeric[]", BuiltinType::Numeric(None)),
+        ("numeric(2,1)[]", BuiltinType::Numeric(typmod(2, 1))),
+        ("text[]", BuiltinType::Text),
+        ("varchar(3)[]", BuiltinType::Varchar(length(3))),
+        ("date[]", BuiltinType::Date),
+        ("timestamp[]", BuiltinType::Timestamp(None)),
+        ("boolean[]", BuiltinType::Boolean),
     ];
     let mut conn = connect();
     let mut mismatches = Vec::new();

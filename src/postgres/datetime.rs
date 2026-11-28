@@ -18,7 +18,7 @@ pub use input::{InputContext, parse_date, parse_time, parse_timestamp, parse_tim
 pub use to_char::TemporalFormatError;
 
 use super::{
-    PgTimeZone, PgType,
+    BuiltinType, PgTimeZone,
     float::{int_to_f64, round_ties_even, truncate_to_i64},
     zone::ZoneAbbreviation,
 };
@@ -77,7 +77,7 @@ pub enum DateTimeError {
     TimeZoneNotRecognized,
     /// Text the type's input function cannot read.
     #[error("invalid input syntax for type {}", .0.input_name())]
-    InvalidInputSyntax(PgType),
+    InvalidInputSyntax(BuiltinType),
     /// A date whose reading the `DateStyle` field order decides, read with no order in the
     /// [`InputContext`].
     #[error("the literal needs a DateStyle field order")]

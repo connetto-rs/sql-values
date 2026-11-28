@@ -96,14 +96,14 @@ impl PgValue {
     /// [`CastError::OutOfRange`] for an integer outside [`IntegerType::range`].
     ///
     /// ```
-    /// use sql_values::postgres::{CastError, CastValue, IntegerType, PgType, PgValue};
+    /// use sql_values::postgres::{CastError, CastValue, IntegerType, BuiltinType, PgValue};
     ///
     /// let value = || PgValue::Integer(40_000);
     /// let held = value().into_cast_value(IntegerType::Integer);
     /// assert_eq!(held, Ok(CastValue::Integer(40_000)));
     /// assert_eq!(
     ///     value().into_cast_value(IntegerType::Smallint),
-    ///     Err(CastError::OutOfRange(PgType::Smallint)),
+    ///     Err(CastError::OutOfRange(BuiltinType::Smallint)),
     /// );
     /// assert_eq!(PgValue::try_from(CastValue::Smallint(7)).unwrap(), PgValue::Integer(7));
     /// ```
