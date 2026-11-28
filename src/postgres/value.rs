@@ -11,27 +11,28 @@ use core::{
 
 use super::{
     array::PgArray,
+    bpchar::PgBpchar,
     cast::{CastError, CastValue},
-    datetime::{PgDate, PgTimestamp},
+    datetime::{PgDate, PgTime, PgTimeTz, PgTimestamp, PgTimestampTz},
     integer::IntegerType,
+    interval::PgInterval,
     jsonb::PgJsonb,
     numeric::PgNumeric,
     uuid::PgUuid,
 };
 
-/// A known `boolean`, integer, `numeric`, `text`, `date`, `timestamp`, `jsonb`, `uuid` or array
-/// value, equal, ordered and hashed as PostgreSQL's comparison operators compare it.
+/// A known PostgreSQL value, equal, ordered and hashed by its type's comparison operators.
 ///
 /// An integer of every width and a `numeric` compare by value, as `int48eq`, or `numeric_eq` after
 /// `int8_numeric`, compares them, so `4`, `4::bigint` and `4.00` are one value. A `date` compares
 /// with a `timestamp` as `date_cmp_timestamp` does, equal to its midnight. A `text` compares by
 /// its bytes, as under the `C` collation, and so do the strings in a `jsonb`. A `uuid` compares by
-/// its bytes, as `uuid_cmp` does. PostgreSQL has no operator between a `boolean`, a number, a
-/// `text`, a `date` or `timestamp`, an array, a `jsonb` and a `uuid`, so those are never equal and
-/// order in that sequence.
+/// its bytes, as `uuid_cmp` does. Each remaining variant has a separate comparison family,
+/// ordered after `uuid` in the order `bpchar`, `timestamptz`, `time`, `timetz`, `interval`.
+/// Cross-family comparisons require the caller's coercion and session settings.
 ///
-/// Its [`Display`](fmt::Display) prints the type's output function under the default `DateStyle`
-/// of `ISO`, as [`CastValue`]'s does.
+/// Its [`Display`](fmt::Display) uses `DateStyle` `ISO`, `TimeZone` `UTC` and `IntervalStyle`
+/// `postgres`, as [`CastValue`]'s does.
 ///
 /// ```
 /// extern crate alloc;
@@ -73,6 +74,16 @@ pub enum PgValue {
     Jsonb(PgJsonb),
     /// A `uuid`.
     Uuid(PgUuid),
+    /// A `char(n)`, compared without trailing spaces under the `C` collation.
+    Bpchar(PgBpchar<'static>),
+    /// A `timestamptz`, compared by instant.
+    TimestampTz(PgTimestampTz),
+    /// A `time`.
+    Time(PgTime),
+    /// A `timetz`, compared by UTC time and then by offset west of UTC.
+    TimeTz(PgTimeTz),
+    /// An `interval`, compared with months as 30 days and days as 24 hours.
+    Interval(PgInterval),
 }
 
 impl PgValue {
@@ -86,6 +97,11 @@ impl PgValue {
             Self::Array(_) => 4,
             Self::Jsonb(_) => 5,
             Self::Uuid(_) => 6,
+            Self::Bpchar(_) => 7,
+            Self::TimestampTz(_) => 8,
+            Self::Time(_) => 9,
+            Self::TimeTz(_) => 10,
+            Self::Interval(_) => 11,
         }
     }
 
@@ -105,7 +121,7 @@ impl PgValue {
     ///     value().into_cast_value(IntegerType::Smallint),
     ///     Err(CastError::OutOfRange(BuiltinType::Smallint)),
     /// );
-    /// assert_eq!(PgValue::try_from(CastValue::Smallint(7)).unwrap(), PgValue::Integer(7));
+    /// assert_eq!(PgValue::from(CastValue::Smallint(7)), PgValue::Integer(7));
     /// ```
     pub fn into_cast_value(self, integer: IntegerType) -> Result<CastValue, CastError> {
         Ok(match self {
@@ -117,6 +133,11 @@ impl PgValue {
             Self::Timestamp(at) => CastValue::Timestamp(at),
             Self::Jsonb(value) => CastValue::Jsonb(value),
             Self::Uuid(value) => CastValue::Uuid(value),
+            Self::Bpchar(value) => CastValue::Bpchar(value),
+            Self::TimestampTz(value) => CastValue::TimestampTz(value),
+            Self::Time(value) => CastValue::Time(value),
+            Self::TimeTz(value) => CastValue::TimeTz(value),
+            Self::Interval(value) => CastValue::Interval(value),
             Self::Array(_) => return Err(CastError::Unsupported),
         })
     }
@@ -169,8 +190,7 @@ impl PgValue {
         }
     }
 
-    /// The type's output function, as `concat` and `||` call it, or `None` for a `date`, a
-    /// `timestamp` or an array holding either, whose spelling `DateStyle` decides.
+    /// The type's output function, or `None` when session settings decide its spelling.
     ///
     /// ```
     /// use sql_values::postgres::{PgDate, PgValue};
@@ -181,23 +201,27 @@ impl PgValue {
     /// ```
     #[must_use]
     pub fn output(&self) -> Option<impl fmt::Display + '_> {
+        self.has_stable_output().then_some(self)
+    }
+
+    /// Whether output is independent of session settings, including nested array elements.
+    fn has_stable_output(&self) -> bool {
         match self {
-            Self::Array(array) => (array
+            Self::Date(_) | Self::Timestamp(_) | Self::TimestampTz(_) | Self::Interval(_) => false,
+            Self::Array(array) => array
                 .elements()
                 .iter()
-                .all(|value| !matches!(value, Some(Self::Date(_) | Self::Timestamp(_)))))
-            .then_some(self),
-            _ => (!matches!(self, Self::Date(_) | Self::Timestamp(_))).then_some(self),
+                .flatten()
+                .all(Self::has_stable_output),
+            _ => true,
         }
     }
 }
 
-/// Refuses a `char(n)`, a `timestamptz`, a `time`, a `timetz` or an `interval`, returning it.
-impl TryFrom<CastValue> for PgValue {
-    type Error = CastValue;
-
-    fn try_from(value: CastValue) -> Result<Self, Self::Error> {
-        Ok(match value {
+/// Preserves every value represented by [`CastValue`].
+impl From<CastValue> for PgValue {
+    fn from(value: CastValue) -> Self {
+        match value {
             CastValue::Boolean(value) => Self::Boolean(value),
             CastValue::Smallint(value) => Self::Integer(value.into()),
             CastValue::Integer(value) => Self::Integer(value.into()),
@@ -208,12 +232,12 @@ impl TryFrom<CastValue> for PgValue {
             CastValue::Timestamp(at) => Self::Timestamp(at),
             CastValue::Jsonb(value) => Self::Jsonb(value),
             CastValue::Uuid(value) => Self::Uuid(value),
-            CastValue::Bpchar(_)
-            | CastValue::TimestampTz(_)
-            | CastValue::Time(_)
-            | CastValue::TimeTz(_)
-            | CastValue::Interval(_) => return Err(value),
-        })
+            CastValue::Bpchar(value) => Self::Bpchar(value),
+            CastValue::TimestampTz(value) => Self::TimestampTz(value),
+            CastValue::Time(value) => Self::Time(value),
+            CastValue::TimeTz(value) => Self::TimeTz(value),
+            CastValue::Interval(value) => Self::Interval(value),
+        }
     }
 }
 
@@ -247,6 +271,11 @@ impl Ord for PgValue {
             (Self::Array(left), Self::Array(right)) => left.cmp(right),
             (Self::Jsonb(left), Self::Jsonb(right)) => left.cmp(right),
             (Self::Uuid(left), Self::Uuid(right)) => left.cmp(right),
+            (Self::Bpchar(left), Self::Bpchar(right)) => left.as_text().cmp(right.as_text()),
+            (Self::TimestampTz(left), Self::TimestampTz(right)) => left.cmp(right),
+            (Self::Time(left), Self::Time(right)) => left.cmp(right),
+            (Self::TimeTz(left), Self::TimeTz(right)) => left.cmp(right),
+            (Self::Interval(left), Self::Interval(right)) => left.cmp(right),
             (left, right) => left.family().cmp(&right.family()),
         }
     }
@@ -269,6 +298,11 @@ impl Hash for PgValue {
             Self::Array(array) => array.hash(state),
             Self::Jsonb(value) => value.hash(state),
             Self::Uuid(value) => value.hash(state),
+            Self::Bpchar(value) => value.hash(state),
+            Self::TimestampTz(value) => value.hash(state),
+            Self::Time(value) => value.hash(state),
+            Self::TimeTz(value) => value.hash(state),
+            Self::Interval(value) => value.hash(state),
         }
     }
 }
@@ -285,6 +319,11 @@ impl fmt::Display for PgValue {
             Self::Array(array) => write!(f, "{array}"),
             Self::Jsonb(value) => write!(f, "{value}"),
             Self::Uuid(value) => write!(f, "{value}"),
+            Self::Bpchar(value) => write!(f, "{value}"),
+            Self::TimestampTz(value) => write!(f, "{value}"),
+            Self::Time(value) => write!(f, "{value}"),
+            Self::TimeTz(value) => write!(f, "{value}"),
+            Self::Interval(value) => write!(f, "{value}"),
         }
     }
 }

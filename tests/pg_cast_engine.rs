@@ -999,8 +999,7 @@ fn pg18_compares_every_value_pair() {
                 .map_or_else(|| panic!("{type_name}"), |&(_, target)| target);
             let value = cast_literal(Literal::Quoted(text), target)
                 .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-            let value =
-                PgValue::try_from(value).unwrap_or_else(|value| panic!("{value:?} is no PgValue"));
+            let value = PgValue::from(value);
             let collation = if type_name == "text" {
                 " COLLATE \"C\""
             } else {
@@ -1051,8 +1050,7 @@ fn pg18_prints_and_converts_every_value() {
         let target = target(type_name);
         let cast = cast_literal(Literal::Quoted(text), target)
             .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-        let value = PgValue::try_from(cast.clone())
-            .unwrap_or_else(|value| panic!("{value:?} is no PgValue"));
+        let value = PgValue::from(cast.clone());
         let sql = format!("{}::{type_name}", quoted(text));
         let expected = pg_text(&mut conn, &sql);
         if Ok(value.to_string()) != expected {
@@ -1081,9 +1079,9 @@ fn pg18_prints_and_converts_every_value() {
     ] {
         let cast = cast_literal(Literal::Quoted(text), target(type_name))
             .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-        match PgValue::try_from(cast.clone()) {
-            Err(refused) if refused == cast => {}
-            other => mismatches.push(format!("{text:?}::{type_name} gave {other:?}")),
+        let value = PgValue::from(cast.clone());
+        if value.into_cast_value(IntegerType::Integer) != Ok(cast) {
+            mismatches.push(format!("{text:?}::{type_name} does not round trip"));
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));

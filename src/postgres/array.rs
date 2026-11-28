@@ -366,9 +366,7 @@ impl PgArray {
             .iter()
             .map(|value| match value {
                 None => Ok(None),
-                Some(value) => cast_value(element_value(value)?, element)?
-                    .map(into_value)
-                    .transpose(),
+                Some(value) => Ok(cast_value(element_value(value)?, element)?.map(PgValue::from)),
             })
             .collect::<Result<Vec<Option<PgValue>>, CastError>>()?;
         Ok(Self {
@@ -517,13 +515,7 @@ fn element_value(value: &PgValue) -> Result<CastValue, CastError> {
 
 /// The element's value, its text read by the element type's input function.
 fn read_element(text: &str, element: BuiltinType) -> Result<PgValue, CastError> {
-    into_value(cast_literal(Literal::Quoted(text), element)?)
-}
-
-/// The [`PgValue`] the crate holds for the `CastValue` an element read, or
-/// `CastError::Unsupported` when it holds none.
-fn into_value(value: CastValue) -> Result<PgValue, CastError> {
-    PgValue::try_from(value).map_err(|_| CastError::Unsupported)
+    Ok(PgValue::from(cast_literal(Literal::Quoted(text), element)?))
 }
 
 /// `Ok` when the crate holds `element` as an array element, `CastError::Unsupported` when it
