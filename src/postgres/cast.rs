@@ -501,7 +501,7 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
             } else if value.is_infinite() {
                 Err(CastError::CannotConvertInfinity(to))
             } else {
-                let value = value.into_i64_rounded().ok_or(CastError::OutOfRange(to))?;
+                let value = value.to_i64_rounded().ok_or(CastError::OutOfRange(to))?;
                 integer(value, target)
             }
         }

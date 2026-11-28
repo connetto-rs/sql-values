@@ -260,18 +260,18 @@ impl PgNumeric {
 
     /// `numericvar_to_int64`, the value rounded half away from zero, or `None` for a value
     /// beyond `i64` or not finite.
-    pub(crate) fn into_i64_rounded(self) -> Option<i64> {
-        let Repr::Finite(mut rounded) = self.0 else {
+    #[must_use]
+    pub fn to_i64_rounded(&self) -> Option<i64> {
+        let Repr::Finite(finite) = &self.0 else {
             return None;
         };
-        rounded.round(0);
-        if rounded.weight >= 19 {
+        if finite.weight >= 19 {
             return None;
         }
-        let magnitude = (0..=rounded.weight).rev().fold(0i128, |magnitude, power| {
-            magnitude * 10 + i128::from(rounded.digit_at(power))
-        });
-        i64::try_from(if rounded.negative {
+        let magnitude = (0..=finite.weight).rev().fold(0i128, |magnitude, power| {
+            magnitude * 10 + i128::from(finite.digit_at(power))
+        }) + i128::from(finite.digit_at(-1) >= 5);
+        i64::try_from(if finite.negative {
             -magnitude
         } else {
             magnitude
@@ -320,7 +320,8 @@ impl PgNumeric {
     }
 
     /// The order of the value against the `numeric` of an integer, without making it.
-    pub(crate) fn cmp_integer(&self, value: i64) -> Ordering {
+    #[must_use]
+    pub fn cmp_integer(&self, value: i64) -> Ordering {
         self.key().order(&IntegerDigits::new(value).key())
     }
 

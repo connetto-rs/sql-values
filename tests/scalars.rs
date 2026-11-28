@@ -85,3 +85,39 @@ fn refuses_decimal_negative_corpus() {
         assert_eq!(parse_decimal(text), None, "{text}");
     }
 }
+
+#[test]
+fn numeric_integer_queries_preserve_rounding_and_order() {
+    use sql_values::postgres::PgNumeric;
+
+    for (text, expected) in [
+        ("0", Some(0)),
+        ("0.49", Some(0)),
+        ("0.5", Some(1)),
+        ("-0.49", Some(0)),
+        ("-0.5", Some(-1)),
+        ("2.5", Some(3)),
+        ("-2.5", Some(-3)),
+        ("9.999", Some(10)),
+        ("9223372036854775807.49", Some(i64::MAX)),
+        ("9223372036854775807.5", None),
+        ("-9223372036854775808.49", Some(i64::MIN)),
+        ("-9223372036854775808.5", None),
+        ("1e30", None),
+        ("-1e30", None),
+        ("1e-30", Some(0)),
+        ("NaN", None),
+        ("Infinity", None),
+        ("-Infinity", None),
+    ] {
+        let numeric = PgNumeric::parse(text).expect("numeric parses");
+        assert_eq!(numeric.to_i64_rounded(), expected, "{text}");
+        for integer in [i64::MIN, -1, 0, 1, i64::MAX] {
+            assert_eq!(
+                numeric.cmp_integer(integer),
+                numeric.cmp(&PgNumeric::from(integer)),
+                "{text} against {integer}",
+            );
+        }
+    }
+}

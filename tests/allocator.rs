@@ -103,6 +103,18 @@ fn allocation_contract() {
     assert_eq!(empty, Some(vec![]), "empty bytea wrong value");
     assert_eq!(n, 0, "empty bytea allocated {n}");
 
+    for text in ["2.5", "-2.5", "9223372036854775807.5", "-Infinity", "NaN"] {
+        let numeric = sql_values::postgres::PgNumeric::parse(text).expect("numeric parses");
+        reset();
+        black_box(black_box(&numeric).to_i64_rounded());
+        black_box(black_box(&numeric).cmp_integer(black_box(i64::MAX)));
+        let allocations = alloc_count();
+        assert_eq!(
+            allocations, 0,
+            "numeric integer queries allocated for {text}"
+        );
+    }
+
     let nonempty: &[&str] = &[r"\x00", r"\x0001ff", r"\xABCDEF"];
     for &s in nonempty {
         reset();
