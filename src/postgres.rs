@@ -6,6 +6,7 @@ mod bpchar;
 mod builtin_type;
 mod bytea;
 mod cast;
+mod const_expr;
 mod date_trunc;
 mod datetime;
 mod extract;
@@ -26,6 +27,7 @@ pub use bytea::{ByteaError, PgBytea};
 pub use cast::{
     CastError, CastValue, CharLength, Literal, cast_literal, cast_value, number_constant,
 };
+pub use const_expr::{ConstExpr, ConstExprContext, ShowType};
 pub use date_trunc::{DateTruncError, DateTruncField};
 pub use datetime::{
     DateArithmeticError, DateOrder, DateTimeError, InputContext, PgDate, PgTime, PgTimeTz,
