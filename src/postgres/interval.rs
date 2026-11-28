@@ -278,14 +278,6 @@ impl IntervalFields {
             Self::MinuteToSecond => RANGE_MINUTE | RANGE_SECOND,
         }
     }
-
-    /// Whether a precision may follow, which only `SECOND` allows.
-    const fn ends_in_second(self) -> bool {
-        matches!(
-            self,
-            Self::Second | Self::DayToSecond | Self::HourToSecond | Self::MinuteToSecond
-        )
-    }
 }
 
 /// The modifier of an interval type, the fields it keeps and the fractional-second digits it
@@ -315,24 +307,56 @@ impl IntervalTypmod {
         }
     }
 
-    /// `intervaltypmodin`, clamping a precision above six as PostgreSQL does, or `None` for a
-    /// precision after fields not ending in `SECOND`.
+    /// Decodes a catalog modifier produced by `intervaltypmodin`.
+    pub(crate) fn from_catalog_typmod(typmod: i32) -> Option<Self> {
+        if typmod == -1 {
+            return Some(Self::UNMODIFIED);
+        }
+        let range = u16::try_from(typmod >> 16).ok()?;
+        let fields = match range {
+            INTERVAL_FULL_RANGE => None,
+            range => Some(
+                [
+                    IntervalFields::Year,
+                    IntervalFields::Month,
+                    IntervalFields::Day,
+                    IntervalFields::Hour,
+                    IntervalFields::Minute,
+                    IntervalFields::Second,
+                    IntervalFields::YearToMonth,
+                    IntervalFields::DayToHour,
+                    IntervalFields::DayToMinute,
+                    IntervalFields::DayToSecond,
+                    IntervalFields::HourToMinute,
+                    IntervalFields::HourToSecond,
+                    IntervalFields::MinuteToSecond,
+                ]
+                .into_iter()
+                .find(|fields| fields.range() == range)?,
+            ),
+        };
+        let precision = match typmod & 0xffff {
+            0xffff => None,
+            precision => Some(u8::try_from(precision).ok()?),
+        };
+        let modifier = Self::new(fields, precision)?;
+        (modifier.catalog_typmod() == typmod).then_some(modifier)
+    }
+
+    /// `intervaltypmodin`, clamping a precision above six independently of the fields.
     ///
     /// ```
     /// use sql_values::postgres::{IntervalFields, IntervalTypmod};
     ///
     /// assert!(IntervalTypmod::new(Some(IntervalFields::DayToSecond), Some(3)).is_some());
     /// assert!(IntervalTypmod::new(None, Some(3)).is_some());
-    /// assert!(IntervalTypmod::new(Some(IntervalFields::Minute), Some(3)).is_none());
+    /// assert!(IntervalTypmod::new(Some(IntervalFields::Minute), Some(3)).is_some());
     /// ```
     #[must_use]
     pub const fn new(fields: Option<IntervalFields>, precision: Option<u8>) -> Option<Self> {
-        let precision = match (fields, precision) {
-            (Some(fields), Some(_)) if !fields.ends_in_second() => return None,
-            (_, Some(precision)) if precision > MAX_INTERVAL_PRECISION => {
-                Some(MAX_INTERVAL_PRECISION)
-            }
-            (_, precision) => precision,
+        let precision = match precision {
+            Some(precision) if precision > MAX_INTERVAL_PRECISION => Some(MAX_INTERVAL_PRECISION),
+            precision => precision,
         };
         Some(Self { fields, precision })
     }

@@ -437,11 +437,76 @@ impl BuiltinType {
             _ => -1,
         }
     }
+
+    /// Replaces the modifier with a valid PostgreSQL catalog `typmod`, clearing it for `-1`.
+    ///
+    /// ```
+    /// use sql_values::postgres::{BuiltinType, CharLength};
+    ///
+    /// let varchar = BuiltinType::Varchar(CharLength::new(10));
+    /// assert_eq!(BuiltinType::Varchar(None).with_typmod(14), Some(varchar));
+    /// assert_eq!(varchar.with_typmod(-1), Some(BuiltinType::Varchar(None)));
+    /// assert_eq!(BuiltinType::Time(None).with_typmod(7), None);
+    /// assert_eq!(BuiltinType::Boolean.with_typmod(0), None);
+    /// ```
+    #[must_use]
+    pub fn with_typmod(self, typmod: i32) -> Option<Self> {
+        if typmod == -1 {
+            return Some(self.pg_type());
+        }
+        let modified = match self {
+            Self::Numeric(_) | Self::NumericArray(_) => {
+                let packed = typmod.checked_sub(4)?;
+                let precision = u16::try_from(packed >> 16).ok()?;
+                let scale = i16::try_from(((packed & 0x7ff) ^ 0x400) - 0x400).ok()?;
+                let modifier = Some(NumericTypmod::new(precision, scale)?);
+                match self {
+                    Self::Numeric(_) => Self::Numeric(modifier),
+                    _ => Self::NumericArray(modifier),
+                }
+            }
+            Self::Varchar(_) | Self::VarcharArray(_) | Self::Bpchar(_) | Self::BpcharArray(_) => {
+                let length = Some(CharLength::new(
+                    usize::try_from(typmod.checked_sub(4)?).ok()?,
+                )?);
+                match self {
+                    Self::Varchar(_) => Self::Varchar(length),
+                    Self::VarcharArray(_) => Self::VarcharArray(length),
+                    Self::Bpchar(_) => Self::Bpchar(length),
+                    _ => Self::BpcharArray(length),
+                }
+            }
+            Self::Bit(_) | Self::BitArray(_) | Self::Varbit(_) | Self::VarbitArray(_) => {
+                let length = Some(BitLength::new(u32::try_from(typmod).ok()?)?);
+                match self {
+                    Self::Bit(_) => Self::Bit(length),
+                    Self::BitArray(_) => Self::BitArray(length),
+                    Self::Varbit(_) => Self::Varbit(length),
+                    _ => Self::VarbitArray(length),
+                }
+            }
+            Self::Time(_) => Self::Time(Some(u8::try_from(typmod).ok()?)),
+            Self::TimeArray(_) => Self::TimeArray(Some(u8::try_from(typmod).ok()?)),
+            Self::TimeTz(_) => Self::TimeTz(Some(u8::try_from(typmod).ok()?)),
+            Self::TimeTzArray(_) => Self::TimeTzArray(Some(u8::try_from(typmod).ok()?)),
+            Self::Timestamp(_) => Self::Timestamp(Some(u8::try_from(typmod).ok()?)),
+            Self::TimestampArray(_) => Self::TimestampArray(Some(u8::try_from(typmod).ok()?)),
+            Self::TimestampTz(_) => Self::TimestampTz(Some(u8::try_from(typmod).ok()?)),
+            Self::TimestampTzArray(_) => Self::TimestampTzArray(Some(u8::try_from(typmod).ok()?)),
+            Self::Interval(_) => Self::Interval(IntervalTypmod::from_catalog_typmod(typmod)?),
+            Self::IntervalArray(_) => {
+                Self::IntervalArray(IntervalTypmod::from_catalog_typmod(typmod)?)
+            }
+            _ => return None,
+        };
+        (modified.typmod() == typmod).then_some(modified)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::postgres::IntervalFields;
 
     #[test]
     fn catalog_collations() {
@@ -481,6 +546,127 @@ mod tests {
                     constructor(CharLength::new(length)).collation(),
                     Some(TypeCollation::Default),
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn typmod_round_trips() {
+        for &identity in BuiltinType::ALL {
+            assert_eq!(identity.with_typmod(-1), Some(identity));
+        }
+        for constructor in [BuiltinType::Numeric, BuiltinType::NumericArray] {
+            for precision in [1, 1000] {
+                for scale in [-1000, -1, 0, 1, 1000] {
+                    let value = constructor(NumericTypmod::new(precision, scale));
+                    assert_eq!(value.with_typmod(value.typmod()), Some(value));
+                    assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
+                }
+            }
+        }
+        for constructor in [
+            BuiltinType::Bpchar,
+            BuiltinType::BpcharArray,
+            BuiltinType::Varchar,
+            BuiltinType::VarcharArray,
+        ] {
+            for length in [1, 10_485_760] {
+                let value = constructor(CharLength::new(length));
+                assert_eq!(value.with_typmod(value.typmod()), Some(value));
+                assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
+            }
+        }
+        for constructor in [
+            BuiltinType::Bit,
+            BuiltinType::BitArray,
+            BuiltinType::Varbit,
+            BuiltinType::VarbitArray,
+        ] {
+            for length in [1, 83_886_080] {
+                let value = constructor(BitLength::new(length));
+                assert_eq!(value.with_typmod(value.typmod()), Some(value));
+                assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
+            }
+        }
+        for constructor in [
+            BuiltinType::Time,
+            BuiltinType::TimeArray,
+            BuiltinType::TimeTz,
+            BuiltinType::TimeTzArray,
+            BuiltinType::Timestamp,
+            BuiltinType::TimestampArray,
+            BuiltinType::TimestampTz,
+            BuiltinType::TimestampTzArray,
+        ] {
+            for precision in 0..=6 {
+                let value = constructor(Some(precision));
+                assert_eq!(value.with_typmod(value.typmod()), Some(value));
+                assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
+            }
+        }
+        for constructor in [BuiltinType::Interval, BuiltinType::IntervalArray] {
+            for fields in [
+                None,
+                Some(IntervalFields::Year),
+                Some(IntervalFields::Month),
+                Some(IntervalFields::Day),
+                Some(IntervalFields::Hour),
+                Some(IntervalFields::Minute),
+                Some(IntervalFields::Second),
+                Some(IntervalFields::YearToMonth),
+                Some(IntervalFields::DayToHour),
+                Some(IntervalFields::DayToMinute),
+                Some(IntervalFields::DayToSecond),
+                Some(IntervalFields::HourToMinute),
+                Some(IntervalFields::HourToSecond),
+                Some(IntervalFields::MinuteToSecond),
+            ] {
+                for precision in [None, Some(0), Some(6)] {
+                    let value = constructor(IntervalTypmod::new(fields, precision).unwrap());
+                    assert_eq!(value.with_typmod(value.typmod()), Some(value));
+                    assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn typmod_rejects_invalid_catalog_values() {
+        for &identity in BuiltinType::ALL {
+            for typmod in [i32::MIN, -2, i32::MAX] {
+                assert_eq!(identity.with_typmod(typmod), None);
+            }
+            let invalid = match identity {
+                BuiltinType::Numeric(_) | BuiltinType::NumericArray(_) => &[
+                    4,
+                    (1001 << 16) + 4,
+                    (1 << 16) + 1001 + 4,
+                    (1 << 16) + 1047 + 4,
+                    (1 << 16) + 0x800 + 4,
+                ][..],
+                BuiltinType::Varchar(_)
+                | BuiltinType::VarcharArray(_)
+                | BuiltinType::Bpchar(_)
+                | BuiltinType::BpcharArray(_) => &[0, 4, 10_485_765],
+                BuiltinType::Bit(_)
+                | BuiltinType::BitArray(_)
+                | BuiltinType::Varbit(_)
+                | BuiltinType::VarbitArray(_) => &[0, 83_886_081],
+                BuiltinType::Time(_)
+                | BuiltinType::TimeArray(_)
+                | BuiltinType::TimeTz(_)
+                | BuiltinType::TimeTzArray(_)
+                | BuiltinType::Timestamp(_)
+                | BuiltinType::TimestampArray(_)
+                | BuiltinType::TimestampTz(_)
+                | BuiltinType::TimestampTzArray(_) => &[7, 255],
+                BuiltinType::Interval(_) | BuiltinType::IntervalArray(_) => {
+                    &[0, 0x7fff_0007, 0x0001_ffff, 0x7fff_ffff]
+                }
+                _ => &[0, 1],
+            };
+            for &typmod in invalid {
+                assert_eq!(identity.with_typmod(typmod), None, "{identity:?} {typmod}");
             }
         }
     }

@@ -185,3 +185,276 @@ fn arrays_reject_unsupported_elements_without_values() {
         assert_eq!(empty.cast(target), Err(CastError::Unsupported));
     }
 }
+
+diesel::table! {
+    pg_catalog.pg_attribute (attrelid, attnum) {
+        attrelid -> Oid,
+        attnum -> SmallInt,
+        atttypid -> Oid,
+        atttypmod -> Integer,
+    }
+}
+
+diesel::define_sql_function! {
+    fn to_regclass(name: diesel::sql_types::Text) -> diesel::sql_types::Oid;
+}
+
+fn check_declaration(
+    connection: &mut PgConnection,
+    declaration: &str,
+    expected: Option<BuiltinType>,
+) {
+    use diesel::connection::SimpleConnection;
+
+    // The typed DSL cannot declare a column with a dynamic type.
+    let result = connection.batch_execute(&format!(
+        "CREATE TEMP TABLE typmod_probe (value {declaration})"
+    ));
+    assert_eq!(
+        result.is_ok(),
+        expected.is_some(),
+        "{declaration}: {result:?}"
+    );
+    if let Some(expected) = expected {
+        let (oid, modifier, spelling) = pg_attribute::table
+            .filter(pg_attribute::attrelid.eq(to_regclass("pg_temp.typmod_probe")))
+            .filter(pg_attribute::attnum.eq(1_i16))
+            .select((
+                pg_attribute::atttypid,
+                pg_attribute::atttypmod,
+                format_type(pg_attribute::atttypid, pg_attribute::atttypmod.nullable()),
+            ))
+            .get_result::<(u32, i32, String)>(connection)
+            .unwrap();
+        assert_eq!(oid, expected.oid(), "{declaration}");
+        assert_eq!(modifier, expected.typmod(), "{declaration}");
+        assert_eq!(spelling, expected.to_string(), "{declaration}");
+        connection.batch_execute("DROP TABLE typmod_probe").unwrap();
+    }
+}
+
+#[test]
+fn catalog_interval_modifiers() {
+    use sql_values::postgres::{IntervalFields, IntervalTypmod};
+
+    let mut connection = postgres::connect(&PG18, "18");
+    for (fields, mask) in [
+        (None, 32767),
+        (Some(IntervalFields::Year), 4),
+        (Some(IntervalFields::Month), 2),
+        (Some(IntervalFields::Day), 8),
+        (Some(IntervalFields::Hour), 1024),
+        (Some(IntervalFields::Minute), 2048),
+        (Some(IntervalFields::Second), 4096),
+        (Some(IntervalFields::YearToMonth), 6),
+        (Some(IntervalFields::DayToHour), 1032),
+        (Some(IntervalFields::DayToMinute), 3080),
+        (Some(IntervalFields::DayToSecond), 7176),
+        (Some(IntervalFields::HourToMinute), 3072),
+        (Some(IntervalFields::HourToSecond), 7168),
+        (Some(IntervalFields::MinuteToSecond), 6144),
+    ] {
+        for precision in [
+            None,
+            Some(-1),
+            Some(0),
+            Some(3),
+            Some(6),
+            Some(7),
+            Some(i32::MAX),
+        ] {
+            let modifier = match precision {
+                None => IntervalTypmod::new(fields, None),
+                Some(precision) => u8::try_from(precision.min(255))
+                    .ok()
+                    .and_then(|precision| IntervalTypmod::new(fields, Some(precision))),
+            };
+            let arguments = precision.map_or_else(
+                || mask.to_string(),
+                |precision| format!("{mask},{precision}"),
+            );
+            let declaration = format!("pg_catalog.interval({arguments})");
+            check_declaration(
+                &mut connection,
+                &declaration,
+                modifier.map(BuiltinType::Interval),
+            );
+            check_declaration(
+                &mut connection,
+                &format!("{declaration}[]"),
+                modifier.map(BuiltinType::IntervalArray),
+            );
+            if let Some(modifier) = modifier {
+                for input in [
+                    "2 years 3 mons 4 days 05:06:07.987654",
+                    "-2 years -3 mons -4 days -05:06:07.987654",
+                    "infinity",
+                    "-infinity",
+                ] {
+                    // The cast target is the catalog declaration under test.
+                    let actual = diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+                        &format!("('{input}'::interval::{declaration})::text"),
+                    ))
+                    .get_result::<String>(&mut connection)
+                    .unwrap();
+                    assert_eq!(
+                        cast_literal(Literal::Quoted(input), BuiltinType::Interval(modifier))
+                            .unwrap()
+                            .to_string(),
+                        actual,
+                        "{declaration} {input}"
+                    );
+                }
+            }
+        }
+    }
+    for arguments in ["0", "1", "3", "32766", "32768", "-1", "8,-1", "8,3,4"] {
+        for suffix in ["", "[]"] {
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.interval({arguments}){suffix}"),
+                None,
+            );
+        }
+    }
+}
+
+#[test]
+fn catalog_length_modifiers() {
+    use sql_values::postgres::{BitLength, CharLength};
+
+    let mut connection = postgres::connect(&PG18, "18");
+    for length in [
+        -1_i32,
+        0,
+        1,
+        10_485_760,
+        10_485_761,
+        83_886_080,
+        83_886_081,
+        i32::MAX,
+    ] {
+        let characters = usize::try_from(length).ok().and_then(CharLength::new);
+        let bits = u32::try_from(length).ok().and_then(BitLength::new);
+        for (name, scalar, array) in [
+            (
+                "bpchar",
+                characters.map(|modifier| BuiltinType::Bpchar(Some(modifier))),
+                characters.map(|modifier| BuiltinType::BpcharArray(Some(modifier))),
+            ),
+            (
+                "varchar",
+                characters.map(|modifier| BuiltinType::Varchar(Some(modifier))),
+                characters.map(|modifier| BuiltinType::VarcharArray(Some(modifier))),
+            ),
+            (
+                "bit",
+                bits.map(|modifier| BuiltinType::Bit(Some(modifier))),
+                bits.map(|modifier| BuiltinType::BitArray(Some(modifier))),
+            ),
+            (
+                "varbit",
+                bits.map(|modifier| BuiltinType::Varbit(Some(modifier))),
+                bits.map(|modifier| BuiltinType::VarbitArray(Some(modifier))),
+            ),
+        ] {
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({length})"),
+                scalar,
+            );
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({length})[]"),
+                array,
+            );
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({length},1)"),
+                None,
+            );
+        }
+    }
+}
+
+#[test]
+fn catalog_numeric_modifiers() {
+    use sql_values::postgres::NumericTypmod;
+
+    let mut connection = postgres::connect(&PG18, "18");
+    for precision in [-1, 0, 1, 1000, 1001, i32::MAX] {
+        for scale in [-1001, -1000, -1, 0, 1, 1000, 1001, i32::MAX] {
+            let modifier = u16::try_from(precision).ok().and_then(|precision| {
+                i16::try_from(scale)
+                    .ok()
+                    .and_then(|scale| NumericTypmod::new(precision, scale))
+            });
+            for arguments in [format!("{precision},{scale}"), format!("{precision}")] {
+                let modifier = if arguments.contains(',') {
+                    modifier
+                } else {
+                    u16::try_from(precision)
+                        .ok()
+                        .and_then(|precision| NumericTypmod::new(precision, 0))
+                };
+                check_declaration(
+                    &mut connection,
+                    &format!("pg_catalog.numeric({arguments})"),
+                    modifier.map(|modifier| BuiltinType::Numeric(Some(modifier))),
+                );
+                check_declaration(
+                    &mut connection,
+                    &format!("pg_catalog.numeric({arguments})[]"),
+                    modifier.map(|modifier| BuiltinType::NumericArray(Some(modifier))),
+                );
+            }
+        }
+    }
+    check_declaration(&mut connection, "pg_catalog.numeric(1,2,3)", None);
+}
+
+#[test]
+fn catalog_datetime_modifiers() {
+    let mut connection = postgres::connect(&PG18, "18");
+    for precision in [-1, 0, 1, 5, 6, 7, 255, 256, i32::MAX] {
+        let modifier = u8::try_from(precision.min(255)).ok();
+        for (name, scalar, array) in [
+            (
+                "time",
+                modifier.map(|modifier| BuiltinType::Time(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::TimeArray(Some(modifier))),
+            ),
+            (
+                "timetz",
+                modifier.map(|modifier| BuiltinType::TimeTz(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::TimeTzArray(Some(modifier))),
+            ),
+            (
+                "timestamp",
+                modifier.map(|modifier| BuiltinType::Timestamp(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::TimestampArray(Some(modifier))),
+            ),
+            (
+                "timestamptz",
+                modifier.map(|modifier| BuiltinType::TimestampTz(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::TimestampTzArray(Some(modifier))),
+            ),
+        ] {
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({precision})"),
+                scalar,
+            );
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({precision})[]"),
+                array,
+            );
+            check_declaration(
+                &mut connection,
+                &format!("pg_catalog.{name}({precision},1)"),
+                None,
+            );
+        }
+    }
+}
