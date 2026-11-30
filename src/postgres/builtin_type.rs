@@ -62,6 +62,12 @@ macro_rules! builtin_types {
                 match self { $(Self::$plain => $plain_name,)* $(Self::$modified(_) => $modified_name,)* }
             }
 
+            /// The built-in identity whose `pg_type.typname` is `name`, without a modifier.
+            #[must_use]
+            pub fn from_catalog_name(name: &str) -> Option<Self> {
+                match name { $($plain_name => Some(Self::$plain),)* $($modified_name => Some(Self::$modified($default)),)* _ => None }
+            }
+
             /// The spelling `format_type(oid, NULL)` uses in diagnostics.
             #[must_use]
             pub const fn diagnostic_name(self) -> &'static str {
