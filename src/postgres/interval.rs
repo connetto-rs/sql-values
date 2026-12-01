@@ -119,7 +119,11 @@ impl PgInterval {
     /// assert_eq!(last.adjust_for_typmod(whole), Err(IntervalError::OutOfRange));
     /// ```
     pub fn adjust_for_typmod(mut self, typmod: IntervalTypmod) -> Result<Self, IntervalError> {
-        adjust_interval_for_typmod(&mut self, typmod.range(), typmod.precision)?;
+        adjust_interval_for_typmod(
+            &mut self,
+            typmod.range(),
+            typmod.precision.map(super::TimePrecision::get),
+        )?;
         Ok(self)
     }
 }
@@ -278,14 +282,6 @@ impl IntervalFields {
             Self::MinuteToSecond => RANGE_MINUTE | RANGE_SECOND,
         }
     }
-
-    /// Whether a precision may follow, which only `SECOND` allows.
-    const fn ends_in_second(self) -> bool {
-        matches!(
-            self,
-            Self::Second | Self::DayToSecond | Self::HourToSecond | Self::MinuteToSecond
-        )
-    }
 }
 
 /// The modifier of an interval type, the fields it keeps and the fractional-second digits it
@@ -293,31 +289,75 @@ impl IntervalFields {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct IntervalTypmod {
     fields: Option<IntervalFields>,
-    precision: Option<u8>,
+    precision: Option<super::TimePrecision>,
 }
 
-/// The most fractional-second digits an interval keeps.
-const MAX_INTERVAL_PRECISION: u8 = 6;
-
 impl IntervalTypmod {
-    /// `intervaltypmodin`, clamping a precision above six as PostgreSQL does, or `None` for a
-    /// precision after fields not ending in `SECOND`.
+    /// Preserves every field without rounding fractional seconds.
+    pub const UNMODIFIED: Self = Self {
+        fields: None,
+        precision: None,
+    };
+
+    /// The catalog representation of the modifier.
+    pub(crate) fn catalog_typmod(self) -> i32 {
+        if self.fields.is_none() && self.precision.is_none() {
+            -1
+        } else {
+            (i32::from(self.range()) << 16)
+                | self
+                    .precision
+                    .map_or(0xffff, |precision| i32::from(precision.get()))
+        }
+    }
+
+    /// Decodes a catalog modifier produced by `intervaltypmodin`.
+    pub(crate) fn from_catalog_typmod(typmod: i32) -> Option<Self> {
+        let range = u16::try_from(typmod >> 16).ok()?;
+        let fields = match range {
+            INTERVAL_FULL_RANGE => None,
+            range => Some(
+                [
+                    IntervalFields::Year,
+                    IntervalFields::Month,
+                    IntervalFields::Day,
+                    IntervalFields::Hour,
+                    IntervalFields::Minute,
+                    IntervalFields::Second,
+                    IntervalFields::YearToMonth,
+                    IntervalFields::DayToHour,
+                    IntervalFields::DayToMinute,
+                    IntervalFields::DayToSecond,
+                    IntervalFields::HourToMinute,
+                    IntervalFields::HourToSecond,
+                    IntervalFields::MinuteToSecond,
+                ]
+                .into_iter()
+                .find(|fields| fields.range() == range)?,
+            ),
+        };
+        let precision = match typmod & 0xffff {
+            0xffff => None,
+            precision => Some(u8::try_from(precision).ok()?),
+        };
+        let modifier = Self::new(fields, precision)?;
+        (modifier.catalog_typmod() == typmod).then_some(modifier)
+    }
+
+    /// `intervaltypmodin`, clamping a precision above six independently of the fields.
     ///
     /// ```
     /// use sql_values::postgres::{IntervalFields, IntervalTypmod};
     ///
     /// assert!(IntervalTypmod::new(Some(IntervalFields::DayToSecond), Some(3)).is_some());
     /// assert!(IntervalTypmod::new(None, Some(3)).is_some());
-    /// assert!(IntervalTypmod::new(Some(IntervalFields::Minute), Some(3)).is_none());
+    /// assert!(IntervalTypmod::new(Some(IntervalFields::Minute), Some(3)).is_some());
     /// ```
     #[must_use]
     pub const fn new(fields: Option<IntervalFields>, precision: Option<u8>) -> Option<Self> {
-        let precision = match (fields, precision) {
-            (Some(fields), Some(_)) if !fields.ends_in_second() => return None,
-            (_, Some(precision)) if precision > MAX_INTERVAL_PRECISION => {
-                Some(MAX_INTERVAL_PRECISION)
-            }
-            (_, precision) => precision,
+        let precision = match precision {
+            Some(precision) => Some(super::TimePrecision::new(precision)),
+            None => None,
         };
         Some(Self { fields, precision })
     }
@@ -327,6 +367,32 @@ impl IntervalTypmod {
             Some(fields) => fields.range(),
             None => INTERVAL_FULL_RANGE,
         }
+    }
+}
+
+impl fmt::Display for IntervalTypmod {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(fields) = self.fields {
+            formatter.write_str(match fields {
+                IntervalFields::Year => " year",
+                IntervalFields::Month => " month",
+                IntervalFields::Day => " day",
+                IntervalFields::Hour => " hour",
+                IntervalFields::Minute => " minute",
+                IntervalFields::Second => " second",
+                IntervalFields::YearToMonth => " year to month",
+                IntervalFields::DayToHour => " day to hour",
+                IntervalFields::DayToMinute => " day to minute",
+                IntervalFields::DayToSecond => " day to second",
+                IntervalFields::HourToMinute => " hour to minute",
+                IntervalFields::HourToSecond => " hour to second",
+                IntervalFields::MinuteToSecond => " minute to second",
+            })?;
+        }
+        if let Some(precision) = self.precision {
+            write!(formatter, "({precision})")?;
+        }
+        Ok(())
     }
 }
 
@@ -392,5 +458,9 @@ pub fn parse_interval_typmod(
     text: &str,
     typmod: IntervalTypmod,
 ) -> Result<PgInterval, IntervalError> {
-    interval_in(text, typmod.range(), typmod.precision)
+    interval_in(
+        text,
+        typmod.range(),
+        typmod.precision.map(super::TimePrecision::get),
+    )
 }

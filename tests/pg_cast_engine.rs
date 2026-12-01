@@ -20,52 +20,70 @@ use diesel::{
 };
 use pg18::{connect, pg_nullable_text, pg_order, pg_text, quoted};
 use sql_values::postgres::{
-    CastError, CastTarget, CastValue, CharLength, IntegerType, IntervalFields, IntervalTypmod,
-    Literal, NumericTypmod, PgBpchar, PgNumeric, PgType, PgValue, cast_literal, cast_value,
+    BuiltinType, CastError, CastValue, CharLength, IntegerType, IntervalFields, IntervalTypmod,
+    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, TimePrecision, cast_literal, cast_value,
     number_constant,
 };
 
 /// Every target with the SQL that names it.
-fn targets() -> Vec<(&'static str, CastTarget)> {
+fn targets() -> Vec<(&'static str, BuiltinType)> {
     let length = |n| Some(CharLength::new(n).expect("a valid length"));
-    let numeric = |p, s| CastTarget::Numeric(Some(NumericTypmod::new(p, s).expect("a typmod")));
+    let numeric = |p, s| BuiltinType::Numeric(Some(NumericTypmod::new(p, s).expect("a typmod")));
     let interval = |fields, precision| {
-        CastTarget::Interval(IntervalTypmod::new(fields, precision).expect("a typmod"))
+        BuiltinType::Interval(IntervalTypmod::new(fields, precision).expect("a typmod"))
     };
     vec![
-        ("boolean", CastTarget::Boolean),
-        ("smallint", CastTarget::Smallint),
-        ("integer", CastTarget::Integer),
-        ("bigint", CastTarget::Bigint),
-        ("numeric", CastTarget::Numeric(None)),
+        ("boolean", BuiltinType::Boolean),
+        ("smallint", BuiltinType::Smallint),
+        ("integer", BuiltinType::Integer),
+        ("bigint", BuiltinType::Bigint),
+        ("numeric", BuiltinType::Numeric(None)),
         ("numeric(4,1)", numeric(4, 1)),
         ("numeric(3)", numeric(3, 0)),
         ("numeric(2,-1)", numeric(2, -1)),
         ("numeric(3,3)", numeric(3, 3)),
         ("numeric(1000,500)", numeric(1000, 500)),
-        ("text", CastTarget::Text),
-        ("varchar", CastTarget::Varchar(None)),
-        ("varchar(1)", CastTarget::Varchar(length(1))),
-        ("varchar(3)", CastTarget::Varchar(length(3))),
-        ("char", CastTarget::Bpchar(length(1))),
-        ("char(4)", CastTarget::Bpchar(length(4))),
-        ("bpchar", CastTarget::Bpchar(None)),
-        ("date", CastTarget::Date),
-        ("timestamp", CastTarget::Timestamp(None)),
-        ("timestamp(0)", CastTarget::Timestamp(Some(0))),
-        ("timestamp(3)", CastTarget::Timestamp(Some(3))),
-        ("timestamp(6)", CastTarget::Timestamp(Some(6))),
-        ("timestamptz", CastTarget::TimestampTz(None)),
-        ("timestamptz(0)", CastTarget::TimestampTz(Some(0))),
-        ("time", CastTarget::Time(None)),
-        ("time(0)", CastTarget::Time(Some(0))),
-        ("time(1)", CastTarget::Time(Some(1))),
-        ("time(3)", CastTarget::Time(Some(3))),
-        ("time(6)", CastTarget::Time(Some(6))),
-        ("time(9)", CastTarget::Time(Some(9))),
-        ("timetz", CastTarget::TimeTz(None)),
-        ("timetz(0)", CastTarget::TimeTz(Some(0))),
-        ("timetz(1)", CastTarget::TimeTz(Some(1))),
+        ("text", BuiltinType::Text),
+        ("varchar", BuiltinType::Varchar(None)),
+        ("varchar(1)", BuiltinType::Varchar(length(1))),
+        ("varchar(3)", BuiltinType::Varchar(length(3))),
+        ("char", BuiltinType::Bpchar(length(1))),
+        ("char(4)", BuiltinType::Bpchar(length(4))),
+        ("bpchar", BuiltinType::Bpchar(None)),
+        ("date", BuiltinType::Date),
+        ("timestamp", BuiltinType::Timestamp(None)),
+        (
+            "timestamp(0)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(0))),
+        ),
+        (
+            "timestamp(3)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(3))),
+        ),
+        (
+            "timestamp(6)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(6))),
+        ),
+        ("timestamptz", BuiltinType::TimestampTz(None)),
+        (
+            "timestamptz(0)",
+            BuiltinType::TimestampTz(Some(TimePrecision::new(0))),
+        ),
+        ("time", BuiltinType::Time(None)),
+        ("time(0)", BuiltinType::Time(Some(TimePrecision::new(0)))),
+        ("time(1)", BuiltinType::Time(Some(TimePrecision::new(1)))),
+        ("time(3)", BuiltinType::Time(Some(TimePrecision::new(3)))),
+        ("time(6)", BuiltinType::Time(Some(TimePrecision::new(6)))),
+        ("time(9)", BuiltinType::Time(Some(TimePrecision::new(9)))),
+        ("timetz", BuiltinType::TimeTz(None)),
+        (
+            "timetz(0)",
+            BuiltinType::TimeTz(Some(TimePrecision::new(0))),
+        ),
+        (
+            "timetz(1)",
+            BuiltinType::TimeTz(Some(TimePrecision::new(1))),
+        ),
         ("interval", interval(None, None)),
         ("interval(0)", interval(None, Some(0))),
         ("interval year", interval(Some(IntervalFields::Year), None)),
@@ -95,8 +113,8 @@ fn targets() -> Vec<(&'static str, CastTarget)> {
             "interval hour to second(3)",
             interval(Some(IntervalFields::HourToSecond), Some(3)),
         ),
-        ("jsonb", CastTarget::Jsonb),
-        ("uuid", CastTarget::Uuid),
+        ("jsonb", BuiltinType::Jsonb),
+        ("uuid", BuiltinType::Uuid),
     ]
 }
 
@@ -499,7 +517,7 @@ fn pg18_casts_every_literal_to_every_target() {
 }
 
 fn numeric(text: &str) -> PgNumeric {
-    match cast_literal(Literal::Quoted(text), CastTarget::Numeric(None)) {
+    match cast_literal(Literal::Quoted(text), BuiltinType::Numeric(None)) {
         Ok(CastValue::Numeric(value)) => value,
         other => panic!("{text:?}::numeric: {other:?}"),
     }
@@ -745,8 +763,8 @@ fn pg18_types_integer_arithmetic_as_the_wider_type() {
     let mut mismatches = Vec::new();
     for left in INTEGER_TYPES {
         for right in INTEGER_TYPES {
-            let got = Ok(PgType::from(left.wider(right)).to_string());
-            let (left, right) = (PgType::from(left), PgType::from(right));
+            let got = Ok(BuiltinType::from(left.wider(right)).to_string());
+            let (left, right) = (BuiltinType::from(left), BuiltinType::from(right));
             for operator in ["+", "-", "*", "/", "%"] {
                 let expression = format!("pg_typeof(6::{left} {operator} 4::{right})::text");
                 let expected = pg_text(&mut conn, &expression);
@@ -789,7 +807,7 @@ fn pg18_holds_every_bigint_in_every_integer_type() {
             if integer.range().contains(&value) != got.is_ok() {
                 mismatches.push(format!("{integer:?} {value}: range disagrees with {got:?}"));
             }
-            let expression = format!("'{value}'::bigint::{}", PgType::from(integer));
+            let expression = format!("'{value}'::bigint::{}", BuiltinType::from(integer));
             let expected = pg_text(&mut conn, &expression);
             if got != expected {
                 mismatches.push(format!(
@@ -870,7 +888,7 @@ fn pg18_equates_every_bpchar_pair() {
         let column = format!("{}::char(4)", quoted(left_text));
         let padded = match cast_literal(
             Literal::Quoted(left_text),
-            CastTarget::Bpchar(CharLength::new(4)),
+            BuiltinType::Bpchar(CharLength::new(4)),
         ) {
             Ok(CastValue::Bpchar(value)) => value,
             other => panic!("{column}: {other:?}"),
@@ -999,8 +1017,7 @@ fn pg18_compares_every_value_pair() {
                 .map_or_else(|| panic!("{type_name}"), |&(_, target)| target);
             let value = cast_literal(Literal::Quoted(text), target)
                 .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-            let value =
-                PgValue::try_from(value).unwrap_or_else(|value| panic!("{value:?} is no PgValue"));
+            let value = PgValue::from(value);
             let collation = if type_name == "text" {
                 " COLLATE \"C\""
             } else {
@@ -1051,8 +1068,7 @@ fn pg18_prints_and_converts_every_value() {
         let target = target(type_name);
         let cast = cast_literal(Literal::Quoted(text), target)
             .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-        let value = PgValue::try_from(cast.clone())
-            .unwrap_or_else(|value| panic!("{value:?} is no PgValue"));
+        let value = PgValue::from(cast.clone());
         let sql = format!("{}::{type_name}", quoted(text));
         let expected = pg_text(&mut conn, &sql);
         if Ok(value.to_string()) != expected {
@@ -1081,9 +1097,9 @@ fn pg18_prints_and_converts_every_value() {
     ] {
         let cast = cast_literal(Literal::Quoted(text), target(type_name))
             .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));
-        match PgValue::try_from(cast.clone()) {
-            Err(refused) if refused == cast => {}
-            other => mismatches.push(format!("{text:?}::{type_name} gave {other:?}")),
+        let value = PgValue::from(cast.clone());
+        if value.into_cast_value(IntegerType::Integer) != Ok(cast) {
+            mismatches.push(format!("{text:?}::{type_name} does not round trip"));
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));

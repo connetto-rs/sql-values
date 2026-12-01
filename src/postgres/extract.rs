@@ -4,8 +4,8 @@
 use core::fmt;
 
 use super::{
-    PgDate, PgFloat8, PgInterval, PgNumeric, PgTime, PgTimeTz, PgTimeZone, PgTimestamp,
-    PgTimestampTz, PgType,
+    BuiltinType, PgDate, PgFloat8, PgInterval, PgNumeric, PgTime, PgTimeTz, PgTimeZone,
+    PgTimestamp, PgTimestampTz,
     datetime::{
         POSTGRES_EPOCH_JDATE, UNIX_TO_POSTGRES_SECS, USECS_PER_DAY, USECS_PER_SEC, date2j, j2date,
         split_clock, timestamp2tm,
@@ -175,7 +175,7 @@ pub enum ExtractError {
         /// The field asked for.
         field: ExtractField,
         /// The type PostgreSQL extracts from.
-        input_type: PgType,
+        input_type: BuiltinType,
     },
     /// `date_part` of a date from 294277-01-01, which it casts to `timestamp`.
     #[error("date out of range for timestamp")]
@@ -320,7 +320,7 @@ impl Part for PgFloat8 {
 }
 
 impl ExtractError {
-    const fn unsupported(field: ExtractField, input_type: PgType) -> Self {
+    const fn unsupported(field: ExtractField, input_type: BuiltinType) -> Self {
         Self::UnsupportedField { field, input_type }
     }
 }
@@ -434,7 +434,10 @@ fn timestamp_without_zone_part<P: Part>(
     micros: i64,
     field: ExtractField,
 ) -> Result<Option<P>, ExtractError> {
-    timestamp_part(micros, field, None).ok_or(ExtractError::unsupported(field, PgType::Timestamp))
+    timestamp_part(micros, field, None).ok_or(ExtractError::unsupported(
+        field,
+        BuiltinType::Timestamp(None),
+    ))
 }
 
 /// `timestamptz_part_common` in `zone`, which has every field.
@@ -455,9 +458,9 @@ fn time_part<P: Part>(
         (ExtractField::TimezoneMinute, Some(offset)) => P::integer((offset / 60 % 60).into()),
         _ => clock_part(field, clock).ok_or_else(|| {
             let input_type = if offset.is_some() {
-                PgType::TimeTz
+                BuiltinType::TimeTz(None)
             } else {
-                PgType::Time
+                BuiltinType::Time(None)
             };
             ExtractError::unsupported(field, input_type)
         })?,
@@ -495,7 +498,7 @@ impl PgDate {
                 _ if field.grows_with_timestamp() => {
                     Ok(Some(PgNumeric::infinity(self == Self::NEG_INFINITY)))
                 }
-                _ => Err(ExtractError::unsupported(field, PgType::Date)),
+                _ => Err(ExtractError::unsupported(field, BuiltinType::Date)),
             };
         }
         let julian = self.pg_days() + POSTGRES_EPOCH_JDATE;
@@ -507,7 +510,7 @@ impl PgDate {
             ))),
             _ => calendar_part(field, year, month, day)
                 .map(Some)
-                .ok_or(ExtractError::unsupported(field, PgType::Date)),
+                .ok_or(ExtractError::unsupported(field, BuiltinType::Date)),
         }
     }
 
@@ -692,7 +695,10 @@ impl PgInterval {
 
     /// `interval_part_common`.
     fn part<P: Part>(self, field: ExtractField) -> Result<Option<P>, ExtractError> {
-        let unsupported = ExtractError::unsupported(field, PgType::Interval);
+        let unsupported = ExtractError::unsupported(
+            field,
+            BuiltinType::Interval(super::IntervalTypmod::UNMODIFIED),
+        );
         if !self.is_finite() {
             return match field {
                 ExtractField::Microseconds

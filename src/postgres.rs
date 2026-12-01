@@ -3,8 +3,10 @@
 
 mod array;
 mod bpchar;
+mod builtin_type;
 mod bytea;
 mod cast;
+mod const_expr;
 mod date_trunc;
 mod datetime;
 mod extract;
@@ -20,11 +22,12 @@ mod zone;
 
 pub use array::{ArrayDim, PgArray};
 pub use bpchar::PgBpchar;
+pub use builtin_type::{BitLength, BuiltinType, TimePrecision, TypeCollation};
 pub use bytea::{ByteaError, PgBytea};
 pub use cast::{
-    CastError, CastTarget, CastValue, CharLength, Literal, PgType, cast_literal, cast_value,
-    number_constant,
+    CastError, CastValue, CharLength, Literal, cast_literal, cast_value, number_constant,
 };
+pub use const_expr::{ConstExpr, ConstExprContext, ShowType};
 pub use date_trunc::{DateTruncError, DateTruncField};
 pub use datetime::{
     DateArithmeticError, DateOrder, DateTimeError, InputContext, PgDate, PgTime, PgTimeTz,

@@ -13,7 +13,9 @@ use super::{
     },
     tokens::{Tokens, parse_date_time, parse_fractional_second, strtoint},
 };
-use crate::postgres::{PgTimeZone, PgType, TimeZoneAbbreviations, zone::DEFAULT_ABBREVIATIONS};
+use crate::postgres::{
+    BuiltinType, PgTimeZone, TimeZoneAbbreviations, zone::DEFAULT_ABBREVIATIONS,
+};
 
 /// 1970-01-01 00:00:00, `epoch`, in microseconds from 2000-01-01.
 const EPOCH_MICROS: i64 = -946_684_800_000_000;
@@ -126,7 +128,7 @@ const MAX_DATE_LEN: usize = 128;
 fn decode<'a, T>(
     text: &str,
     context: InputContext<'a>,
-    pg_type: PgType,
+    pg_type: BuiltinType,
     decoder: fn(&Tokens, InputContext<'a>) -> Result<T, Dterr>,
 ) -> Result<T, DateTimeError> {
     let text = text.split('\0').next().unwrap_or_default();
@@ -190,7 +192,7 @@ impl PgDate {
     /// [`DateTimeError::NeedsTimeZone`].
     ///
     /// ```
-    /// use sql_values::postgres::{DateOrder, DateTimeError, InputContext, PgDate, PgType};
+    /// use sql_values::postgres::{DateOrder, DateTimeError, InputContext, PgDate, BuiltinType};
     ///
     /// let read = |text, context| PgDate::parse(text, context).map(|d| d.to_string());
     /// let context = InputContext::new();
@@ -200,7 +202,7 @@ impl PgDate {
     /// // Under `YMD` a short number after a month name is the year, which `99` can be.
     /// assert_eq!(read("January 8, 99", context), Err(DateTimeError::NeedsDateOrder));
     /// assert_eq!(read("2024-02-30", context), Err(DateTimeError::FieldValueOutOfRange));
-    /// assert_eq!(read("nope", context), Err(DateTimeError::InvalidInputSyntax(PgType::Date)));
+    /// assert_eq!(read("nope", context), Err(DateTimeError::InvalidInputSyntax(BuiltinType::Date)));
     /// assert_eq!(read("01/02/2026", context), Err(DateTimeError::NeedsDateOrder));
     /// let dmy = context.with_date_order(DateOrder::Dmy);
     /// assert_eq!(read("01/02/2026", dmy).unwrap(), "2026-02-01");
@@ -211,7 +213,7 @@ impl PgDate {
 
     /// [`Self::parse`] under the context's order alone.
     fn read(text: &str, context: InputContext<'_>) -> Result<Self, DateTimeError> {
-        let decoded = decode(text, context, PgType::Date, decode_date_time)?;
+        let decoded = decode(text, context, BuiltinType::Date, decode_date_time)?;
         let tm = match decoded.dtype {
             DateType::Date => decoded.tm,
             DateType::Epoch => return Ok(Self(EPOCH_DAYS)),
@@ -251,7 +253,12 @@ impl PgTimestamp {
 
     /// [`Self::parse`] under the context's order alone.
     fn read(text: &str, context: InputContext<'_>) -> Result<Self, DateTimeError> {
-        let decoded = decode(text, context, PgType::Timestamp, decode_date_time)?;
+        let decoded = decode(
+            text,
+            context,
+            BuiltinType::Timestamp(None),
+            decode_date_time,
+        )?;
         match decoded.dtype {
             DateType::Date => {
                 let tm = decoded.tm;
@@ -310,7 +317,12 @@ impl PgTimestampTz {
 
     /// [`Self::parse`] under the context's order alone.
     fn read(text: &str, context: InputContext<'_>) -> Result<Self, DateTimeError> {
-        let decoded = decode(text, context, PgType::TimestampTz, decode_date_time)?;
+        let decoded = decode(
+            text,
+            context,
+            BuiltinType::TimestampTz(None),
+            decode_date_time,
+        )?;
         let tm = match decoded.dtype {
             DateType::Date => decoded.tm,
             DateType::Epoch => return Ok(Self(EPOCH_MICROS)),
@@ -354,7 +366,7 @@ impl PgTime {
     /// context lacks.
     ///
     /// ```
-    /// use sql_values::postgres::{DateTimeError, InputContext, PgTime, PgType};
+    /// use sql_values::postgres::{DateTimeError, InputContext, PgTime, BuiltinType};
     ///
     /// let read = |text| PgTime::parse(text, InputContext::new()).map(|t| t.to_string());
     /// assert_eq!(read("23:59:60").unwrap(), "24:00:00");
@@ -362,7 +374,7 @@ impl PgTime {
     /// assert_eq!(read("040506.5 PM").unwrap(), "16:05:06.5");
     /// #[cfg(feature = "tzdb")]
     /// {
-    ///     let error = DateTimeError::InvalidInputSyntax(PgType::Time);
+    ///     let error = DateTimeError::InvalidInputSyntax(BuiltinType::Time(None));
     ///     assert_eq!(read("T12:00 Europe/Rome"), Err(error));
     ///     assert_eq!(read("2026-07-01 12:00 Europe/Rome").unwrap(), "12:00:00");
     /// }
@@ -374,7 +386,7 @@ impl PgTime {
 
     /// [`Self::parse`] under the context's order alone.
     fn read(text: &str, context: InputContext<'_>) -> Result<Self, DateTimeError> {
-        let decoded = decode(text, context, PgType::Time, decode_time_only)?;
+        let decoded = decode(text, context, BuiltinType::Time(None), decode_time_only)?;
         Ok(Self(decoded.tm.clock()))
     }
 }
@@ -418,7 +430,7 @@ impl PgTimeTz {
 
     /// [`Self::parse`] under the context's order alone.
     fn read(text: &str, context: InputContext<'_>) -> Result<Self, DateTimeError> {
-        let pg_type = PgType::TimeTz;
+        let pg_type = BuiltinType::TimeTz(None);
         let DecodedTime { tm, dated, zone } = decode(text, context, pg_type, decode_time_only)?;
         // The literal's date, or the current one, at the literal's clock.
         let at = || {

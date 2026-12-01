@@ -16,8 +16,8 @@ use diesel::{
     sql_types::{Bool, Text},
 };
 use sql_values::postgres::{
-    CastTarget, CastValue, DateTimeError, DateTruncError, DateTruncField, InputContext, Literal,
-    PgDate, PgTimeZone, PgTimestamp, PgTimestampTz, cast_literal, parse_interval,
+    BuiltinType, CastValue, DateTimeError, DateTruncError, DateTruncField, InputContext, Literal,
+    PgDate, PgTimeZone, PgTimestamp, PgTimestampTz, TimePrecision, cast_literal, parse_interval,
 };
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
@@ -171,8 +171,8 @@ fn instant(text: &str) -> PgTimestampTz {
 
 fn timestamp(text: &str, type_name: &str) -> PgTimestamp {
     let target = match type_name {
-        "timestamp" => CastTarget::Timestamp(None),
-        _ => CastTarget::Timestamp(Some(0)),
+        "timestamp" => BuiltinType::Timestamp(None),
+        _ => BuiltinType::Timestamp(Some(TimePrecision::new(0))),
     };
     match cast_literal(Literal::Quoted(text), target) {
         Ok(CastValue::Timestamp(at)) => at,

@@ -16,7 +16,7 @@ use std::{hash::RandomState, sync::Once};
 
 use diesel::{PgConnection, RunQueryDsl, sql_query};
 use pg18::{PG18, PG18_TAG, connect, pg_nullable_text, pg_order, pg_text, quoted};
-use sql_values::postgres::{CastError, JsonbError, NumericError, PgJsonb, PgType};
+use sql_values::postgres::{BuiltinType, CastError, JsonbError, NumericError, PgJsonb};
 
 /// The database whose default collation is `C`, which `jsonb` compares strings and keys under.
 const C_DATABASE: &str = "jsonb_c";
@@ -40,7 +40,7 @@ fn pg_jsonb(conn: &mut PgConnection, text: &str) -> Result<String, JsonbError> {
     pg_text(conn, &format!("{}::jsonb", quoted(text))).map_err(|error| match error {
         CastError::Jsonb(error) => error,
         CastError::NumericFormatOverflow => JsonbError::Numeric(NumericError::FormatOverflow),
-        CastError::InvalidInputSyntax(PgType::Numeric) => {
+        CastError::InvalidInputSyntax(BuiltinType::Numeric(None)) => {
             JsonbError::Numeric(NumericError::InvalidInputSyntax)
         }
         other => panic!("{text:?}::jsonb raised {other}"),

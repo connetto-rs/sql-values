@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use sql_values::postgres::{
-    CastTarget, CastValue, CharLength, Literal, NumericTypmod, cast_literal,
+    BuiltinType, CastValue, CharLength, Literal, NumericTypmod, TimePrecision, cast_literal,
 };
 
 /// The `varchar(n)` and `char(n)` length the input's length picks.
@@ -11,42 +11,42 @@ fn char_length(len: usize) -> usize {
 }
 
 /// The target the input's length picks, so no input byte is spent choosing one.
-fn target(len: usize) -> CastTarget {
+fn target(len: usize) -> BuiltinType {
     let length = CharLength::new(char_length(len));
     match len % 18 {
-        0 => CastTarget::Boolean,
-        1 => CastTarget::Smallint,
-        2 => CastTarget::Integer,
-        3 => CastTarget::Bigint,
-        4 => CastTarget::Numeric(None),
-        5 => CastTarget::Numeric(NumericTypmod::new(4, 1)),
-        6 => CastTarget::Numeric(NumericTypmod::new(2, -1)),
-        7 => CastTarget::Text,
-        8 => CastTarget::Varchar(length),
-        9 => CastTarget::Bpchar(length),
-        10 => CastTarget::Date,
-        11 => CastTarget::Timestamp(u8::try_from(len % 8).ok()),
-        12 => CastTarget::TimestampTz(u8::try_from(len % 8).ok()),
-        13 => CastTarget::Time(u8::try_from(len % 8).ok()),
-        14 => CastTarget::TimeTz(u8::try_from(len % 8).ok()),
-        15 => CastTarget::Jsonb,
-        16 => CastTarget::Uuid,
-        _ => CastTarget::Bpchar(None),
+        0 => BuiltinType::Boolean,
+        1 => BuiltinType::Smallint,
+        2 => BuiltinType::Integer,
+        3 => BuiltinType::Bigint,
+        4 => BuiltinType::Numeric(None),
+        5 => BuiltinType::Numeric(NumericTypmod::new(4, 1)),
+        6 => BuiltinType::Numeric(NumericTypmod::new(2, -1)),
+        7 => BuiltinType::Text,
+        8 => BuiltinType::Varchar(length),
+        9 => BuiltinType::Bpchar(length),
+        10 => BuiltinType::Date,
+        11 => BuiltinType::Timestamp(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        12 => BuiltinType::TimestampTz(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        13 => BuiltinType::Time(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        14 => BuiltinType::TimeTz(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        15 => BuiltinType::Jsonb,
+        16 => BuiltinType::Uuid,
+        _ => BuiltinType::Bpchar(None),
     }
 }
 
 /// A `varchar(n)` value has at most `n` characters and a `char(n)` value exactly `n`, and every
 /// other value prints as text that reads back as the same value and the same text.
-fn assert_reads_back(text: &str, target: CastTarget, value: &CastValue) {
+fn assert_reads_back(text: &str, target: BuiltinType, value: &CastValue) {
     let length = char_length(text.len());
     match (target, value) {
-        (CastTarget::Varchar(Some(_)), CastValue::Text(clipped)) => {
+        (BuiltinType::Varchar(Some(_)), CastValue::Text(clipped)) => {
             assert!(clipped.chars().count() <= length, "{text:?} as {clipped:?}");
         }
-        (CastTarget::Bpchar(Some(_)), CastValue::Bpchar(padded)) => {
+        (BuiltinType::Bpchar(Some(_)), CastValue::Bpchar(padded)) => {
             assert_eq!(padded.as_str().chars().count(), length, "{text:?} as {padded:?}");
         }
-        (CastTarget::Text | CastTarget::Varchar(None) | CastTarget::Bpchar(None), _) => {}
+        (BuiltinType::Text | BuiltinType::Varchar(None) | BuiltinType::Bpchar(None), _) => {}
         _ => {
             let printed = value.to_string();
             let reread = cast_literal(Literal::Quoted(&printed), target)

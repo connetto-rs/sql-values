@@ -59,7 +59,7 @@ impl From<BadFormat> for Dterr {
 
 impl Dterr {
     /// `DateTimeParseError`'s error for a literal of `pg_type`.
-    pub(crate) const fn for_type(self, pg_type: crate::postgres::PgType) -> DateTimeError {
+    pub(crate) const fn for_type(self, pg_type: crate::postgres::BuiltinType) -> DateTimeError {
         match self {
             Self::BadFormat => DateTimeError::InvalidInputSyntax(pg_type),
             Self::FieldOverflow => DateTimeError::FieldValueOutOfRange,
