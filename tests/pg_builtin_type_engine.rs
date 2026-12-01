@@ -55,7 +55,10 @@ fn fixed_catalog_identities_and_spellings() {
     for builtin in BuiltinType::ALL {
         assert!(builtin.oid() < 10_000);
         assert_eq!(BuiltinType::from_oid(builtin.oid()), Some(*builtin));
-        assert_eq!(BuiltinType::from_catalog_name(builtin.catalog_name()), Some(*builtin));
+        assert_eq!(
+            BuiltinType::from_catalog_name(builtin.catalog_name()),
+            Some(*builtin)
+        );
     }
 }
 
