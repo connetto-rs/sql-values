@@ -8,7 +8,9 @@ mod exit_slot;
 mod postgres;
 
 use diesel::prelude::*;
-use sql_values::postgres::{BuiltinType, CastError, Literal, cast_literal};
+use sql_values::postgres::{
+    BuiltinType, CastError, CastValue, Literal, PgJsonb, cast_literal, cast_value,
+};
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
 
@@ -70,10 +72,34 @@ fn unsupported_cast_targets() {
         BuiltinType::IntegerArray,
         BuiltinType::Record,
     ] {
-        for literal in [Literal::Quoted("invalid"), Literal::Number("1")] {
+        for literal in [
+            Literal::Quoted("invalid"),
+            Literal::Number("1"),
+            Literal::Number("1e999999999"),
+        ] {
             assert_eq!(cast_literal(literal, target), Err(CastError::Unsupported));
         }
+        for value in [
+            CastValue::Integer(1),
+            CastValue::Text("invalid".into()),
+            CastValue::Jsonb(PgJsonb::parse("1").unwrap()),
+        ] {
+            assert_eq!(cast_value(value, target), Err(CastError::Unsupported));
+        }
     }
+}
+
+#[test]
+fn quoted_interval_rejects_nul() {
+    use sql_values::postgres::IntervalTypmod;
+
+    assert_eq!(
+        cast_literal(
+            Literal::Quoted("1\0 day"),
+            BuiltinType::Interval(IntervalTypmod::UNMODIFIED),
+        ),
+        Err(CastError::Unsupported),
+    );
 }
 
 /// Every modifier family and array counterpart uses PostgreSQL's encoding and spelling.

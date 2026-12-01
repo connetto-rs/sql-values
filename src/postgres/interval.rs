@@ -309,9 +309,6 @@ impl IntervalTypmod {
 
     /// Decodes a catalog modifier produced by `intervaltypmodin`.
     pub(crate) fn from_catalog_typmod(typmod: i32) -> Option<Self> {
-        if typmod == -1 {
-            return Some(Self::UNMODIFIED);
-        }
         let range = u16::try_from(typmod >> 16).ok()?;
         let fields = match range {
             INTERVAL_FULL_RANGE => None,

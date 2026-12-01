@@ -513,6 +513,48 @@ impl BuiltinType {
 mod tests {
     use super::*;
     use crate::postgres::IntervalFields;
+    use alloc::string::ToString;
+
+    struct LimitedWriter(usize);
+
+    impl fmt::Write for LimitedWriter {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 = self.0.checked_sub(text.len()).ok_or(fmt::Error)?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn modifier_display_propagates_writer_errors() {
+        use core::fmt::Write;
+
+        for (identity, expected) in [
+            (
+                BuiltinType::NumericArray(NumericTypmod::new(4, 2)),
+                "numeric(4,2)[]",
+            ),
+            (
+                BuiltinType::TimestampArray(Some(3)),
+                "timestamp(3) without time zone[]",
+            ),
+            (
+                BuiltinType::IntervalArray(
+                    IntervalTypmod::new(Some(IntervalFields::DayToSecond), Some(3)).unwrap(),
+                ),
+                "interval day to second(3)[]",
+            ),
+        ] {
+            assert_eq!(identity.to_string(), expected);
+            for (capacity, _) in expected.bytes().enumerate() {
+                assert_eq!(
+                    write!(LimitedWriter(capacity), "{identity}"),
+                    Err(fmt::Error),
+                    "{identity:?} {capacity}",
+                );
+            }
+            assert_eq!(write!(LimitedWriter(expected.len()), "{identity}"), Ok(()));
+        }
+    }
 
     #[test]
     fn catalog_collations() {
@@ -560,6 +602,7 @@ mod tests {
     fn typmod_round_trips() {
         for &identity in BuiltinType::ALL {
             assert_eq!(identity.with_typmod(-1), Some(identity));
+            assert_eq!(identity.typmod(), -1);
         }
         for constructor in [BuiltinType::Numeric, BuiltinType::NumericArray] {
             for precision in [1, 1000] {

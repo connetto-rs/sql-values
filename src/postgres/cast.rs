@@ -286,11 +286,9 @@ pub enum CastError {
 /// );
 /// ```
 pub fn cast_literal(literal: Literal<'_>, target: BuiltinType) -> Result<CastValue, CastError> {
-    if !target.supports_cast() {
-        return Err(CastError::Unsupported);
-    }
     match literal {
         Literal::Quoted(text) => cast_quoted(text, target),
+        Literal::Number(_) if !target.supports_cast() => Err(CastError::Unsupported),
         Literal::Number(text) => cast_non_null(number_constant(text)?, target),
     }
 }
@@ -405,9 +403,6 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 /// );
 /// ```
 pub fn cast_value(value: CastValue, target: BuiltinType) -> Result<Option<CastValue>, CastError> {
-    if !target.supports_cast() {
-        return Err(CastError::Unsupported);
-    }
     match (value, target) {
         (CastValue::Jsonb(value), _) => cast_jsonb(value, target),
         // `timestamp_time`, which gives `NULL` for an infinity.
@@ -439,23 +434,16 @@ fn cast_jsonb(value: PgJsonb, target: BuiltinType) -> Result<Option<CastValue>, 
             Ok(Some(character(&value.to_string(), target)))
         }
         BuiltinType::Jsonb => Ok(Some(CastValue::Jsonb(value))),
-        BuiltinType::Date
-        | BuiltinType::Timestamp(_)
-        | BuiltinType::TimestampTz(_)
-        | BuiltinType::Time(_)
-        | BuiltinType::TimeTz(_)
-        | BuiltinType::Uuid
-        | BuiltinType::Interval(_) => Err(CastError::CannotCast {
-            from: BuiltinType::Jsonb,
-            to,
-        }),
-        _ => Err(CastError::Unsupported),
+        _ => cast_non_null(CastValue::Jsonb(value), target).map(Some),
     }
 }
 
 /// The cast of a value other than a `jsonb`, and other than a `timestamp` cast to `time`, which
 /// never gives `NULL`.
 fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, CastError> {
+    if !target.supports_cast() {
+        return Err(CastError::Unsupported);
+    }
     let cannot_cast = CastError::CannotCast {
         from: value.pg_type(),
         to: target.pg_type(),
