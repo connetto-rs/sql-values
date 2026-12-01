@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use sql_values::postgres::{
-    BuiltinType, CastValue, CharLength, Literal, NumericTypmod, cast_literal,
+    BuiltinType, CastValue, CharLength, Literal, NumericTypmod, TimePrecision, cast_literal,
 };
 
 /// The `varchar(n)` and `char(n)` length the input's length picks.
@@ -25,10 +25,10 @@ fn target(len: usize) -> BuiltinType {
         8 => BuiltinType::Varchar(length),
         9 => BuiltinType::Bpchar(length),
         10 => BuiltinType::Date,
-        11 => BuiltinType::Timestamp(u8::try_from(len % 8).ok()),
-        12 => BuiltinType::TimestampTz(u8::try_from(len % 8).ok()),
-        13 => BuiltinType::Time(u8::try_from(len % 8).ok()),
-        14 => BuiltinType::TimeTz(u8::try_from(len % 8).ok()),
+        11 => BuiltinType::Timestamp(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        12 => BuiltinType::TimestampTz(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        13 => BuiltinType::Time(u8::try_from(len % 8).ok().map(TimePrecision::new)),
+        14 => BuiltinType::TimeTz(u8::try_from(len % 8).ok().map(TimePrecision::new)),
         15 => BuiltinType::Jsonb,
         16 => BuiltinType::Uuid,
         _ => BuiltinType::Bpchar(None),

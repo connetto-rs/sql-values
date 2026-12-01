@@ -28,6 +28,30 @@ impl BitLength {
     }
 }
 
+/// Fractional-second precision for PostgreSQL time, timestamp and interval types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TimePrecision(u8);
+
+impl TimePrecision {
+    /// Reduces precision above PostgreSQL's maximum to six fractional-second digits.
+    #[must_use]
+    pub const fn new(precision: u8) -> Self {
+        Self(if precision > 6 { 6 } else { precision })
+    }
+
+    /// The number of fractional-second digits.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl fmt::Display for TimePrecision {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 macro_rules! builtin_types {
     (
         plain { $( $plain:ident = $plain_oid:literal, $plain_name:literal, $plain_spelling:literal, $plain_diagnostic:literal; )* }
@@ -274,17 +298,17 @@ builtin_types! {
         VarcharArray = 1015, "_varchar", "character varying[]", "character varying[]", Option<CharLength>, None;
         Bpchar = 1042, "bpchar", "bpchar", "character", Option<CharLength>, None;
         Varchar = 1043, "varchar", "character varying", "character varying", Option<CharLength>, None;
-        Time = 1083, "time", "time without time zone", "time without time zone", Option<u8>, None;
-        Timestamp = 1114, "timestamp", "timestamp without time zone", "timestamp without time zone", Option<u8>, None;
-        TimestampArray = 1115, "_timestamp", "timestamp without time zone[]", "timestamp without time zone[]", Option<u8>, None;
-        TimeArray = 1183, "_time", "time without time zone[]", "time without time zone[]", Option<u8>, None;
-        TimestampTz = 1184, "timestamptz", "timestamp with time zone", "timestamp with time zone", Option<u8>, None;
-        TimestampTzArray = 1185, "_timestamptz", "timestamp with time zone[]", "timestamp with time zone[]", Option<u8>, None;
+        Time = 1083, "time", "time without time zone", "time without time zone", Option<TimePrecision>, None;
+        Timestamp = 1114, "timestamp", "timestamp without time zone", "timestamp without time zone", Option<TimePrecision>, None;
+        TimestampArray = 1115, "_timestamp", "timestamp without time zone[]", "timestamp without time zone[]", Option<TimePrecision>, None;
+        TimeArray = 1183, "_time", "time without time zone[]", "time without time zone[]", Option<TimePrecision>, None;
+        TimestampTz = 1184, "timestamptz", "timestamp with time zone", "timestamp with time zone", Option<TimePrecision>, None;
+        TimestampTzArray = 1185, "_timestamptz", "timestamp with time zone[]", "timestamp with time zone[]", Option<TimePrecision>, None;
         Interval = 1186, "interval", "interval", "interval", IntervalTypmod, IntervalTypmod::UNMODIFIED;
         IntervalArray = 1187, "_interval", "interval[]", "interval[]", IntervalTypmod, IntervalTypmod::UNMODIFIED;
         NumericArray = 1231, "_numeric", "numeric[]", "numeric[]", Option<NumericTypmod>, None;
-        TimeTz = 1266, "timetz", "time with time zone", "time with time zone", Option<u8>, None;
-        TimeTzArray = 1270, "_timetz", "time with time zone[]", "time with time zone[]", Option<u8>, None;
+        TimeTz = 1266, "timetz", "time with time zone", "time with time zone", Option<TimePrecision>, None;
+        TimeTzArray = 1270, "_timetz", "time with time zone[]", "time with time zone[]", Option<TimePrecision>, None;
         Bit = 1560, "bit", "\"bit\"", "bit", Option<BitLength>, None;
         BitArray = 1561, "_bit", "\"bit\"[]", "bit[]", Option<BitLength>, None;
         Varbit = 1562, "varbit", "bit varying", "bit varying", Option<BitLength>, None;
@@ -380,20 +404,20 @@ impl fmt::Display for BuiltinType {
                 write!(formatter, "bit varying({})", length.0)?;
             }
             Self::Time(Some(precision)) | Self::TimeArray(Some(precision)) => {
-                write!(formatter, "time({}) without time zone", precision.min(6))?;
+                write!(formatter, "time({}) without time zone", precision.get())?;
             }
             Self::TimeTz(Some(precision)) | Self::TimeTzArray(Some(precision)) => {
-                write!(formatter, "time({}) with time zone", precision.min(6))?;
+                write!(formatter, "time({}) with time zone", precision.get())?;
             }
             Self::Timestamp(Some(precision)) | Self::TimestampArray(Some(precision)) => {
                 write!(
                     formatter,
                     "timestamp({}) without time zone",
-                    precision.min(6)
+                    precision.get()
                 )?;
             }
             Self::TimestampTz(Some(precision)) | Self::TimestampTzArray(Some(precision)) => {
-                write!(formatter, "timestamp({}) with time zone", precision.min(6))?;
+                write!(formatter, "timestamp({}) with time zone", precision.get())?;
             }
             Self::Interval(modifier) | Self::IntervalArray(modifier) => {
                 write!(formatter, "interval{modifier}")?;
@@ -438,7 +462,7 @@ impl BuiltinType {
             | Self::Timestamp(Some(precision))
             | Self::TimestampArray(Some(precision))
             | Self::TimestampTz(Some(precision))
-            | Self::TimestampTzArray(Some(precision)) => i32::from(precision.min(6)),
+            | Self::TimestampTzArray(Some(precision)) => i32::from(precision.get()),
             Self::Interval(modifier) | Self::IntervalArray(modifier) => modifier.catalog_typmod(),
             _ => -1,
         }
@@ -491,14 +515,26 @@ impl BuiltinType {
                     _ => Self::VarbitArray(length),
                 }
             }
-            Self::Time(_) => Self::Time(Some(u8::try_from(typmod).ok()?)),
-            Self::TimeArray(_) => Self::TimeArray(Some(u8::try_from(typmod).ok()?)),
-            Self::TimeTz(_) => Self::TimeTz(Some(u8::try_from(typmod).ok()?)),
-            Self::TimeTzArray(_) => Self::TimeTzArray(Some(u8::try_from(typmod).ok()?)),
-            Self::Timestamp(_) => Self::Timestamp(Some(u8::try_from(typmod).ok()?)),
-            Self::TimestampArray(_) => Self::TimestampArray(Some(u8::try_from(typmod).ok()?)),
-            Self::TimestampTz(_) => Self::TimestampTz(Some(u8::try_from(typmod).ok()?)),
-            Self::TimestampTzArray(_) => Self::TimestampTzArray(Some(u8::try_from(typmod).ok()?)),
+            Self::Time(_) => Self::Time(Some(TimePrecision::new(u8::try_from(typmod).ok()?))),
+            Self::TimeArray(_) => {
+                Self::TimeArray(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
+            Self::TimeTz(_) => Self::TimeTz(Some(TimePrecision::new(u8::try_from(typmod).ok()?))),
+            Self::TimeTzArray(_) => {
+                Self::TimeTzArray(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
+            Self::Timestamp(_) => {
+                Self::Timestamp(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
+            Self::TimestampArray(_) => {
+                Self::TimestampArray(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
+            Self::TimestampTz(_) => {
+                Self::TimestampTz(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
+            Self::TimestampTzArray(_) => {
+                Self::TimestampTzArray(Some(TimePrecision::new(u8::try_from(typmod).ok()?)))
+            }
             Self::Interval(_) => Self::Interval(IntervalTypmod::from_catalog_typmod(typmod)?),
             Self::IntervalArray(_) => {
                 Self::IntervalArray(IntervalTypmod::from_catalog_typmod(typmod)?)
@@ -514,6 +550,53 @@ mod tests {
     use super::*;
     use crate::postgres::IntervalFields;
     use alloc::string::ToString;
+
+    #[test]
+    fn time_precision_canonicalizes_type_identity() {
+        use core::hash::{Hash, Hasher};
+        extern crate std;
+        use std::collections::hash_map::DefaultHasher;
+
+        for constructor in [
+            BuiltinType::Time,
+            BuiltinType::TimeArray,
+            BuiltinType::TimeTz,
+            BuiltinType::TimeTzArray,
+            BuiltinType::Timestamp,
+            BuiltinType::TimestampArray,
+            BuiltinType::TimestampTz,
+            BuiltinType::TimestampTzArray,
+        ] {
+            let maximum = constructor(Some(TimePrecision::new(6)));
+            for precision in [7, u8::MAX] {
+                let identity = constructor(Some(TimePrecision::new(precision)));
+                assert_eq!(identity, maximum);
+                let mut identity_hash = DefaultHasher::new();
+                let mut maximum_hash = DefaultHasher::new();
+                identity.hash(&mut identity_hash);
+                maximum.hash(&mut maximum_hash);
+                assert_eq!(identity_hash.finish(), maximum_hash.finish());
+                assert_eq!(identity.typmod(), 6);
+                assert_eq!(
+                    constructor(None).with_typmod(identity.typmod()),
+                    Some(identity)
+                );
+                assert_eq!(identity.with_typmod(i32::from(precision)), None);
+            }
+            for precision in 0..=6 {
+                let identity = constructor(Some(TimePrecision::new(precision)));
+                assert_eq!(TimePrecision::new(precision).get(), precision);
+                assert_eq!(identity.typmod(), i32::from(precision));
+                assert_eq!(
+                    constructor(None).with_typmod(identity.typmod()),
+                    Some(identity)
+                );
+            }
+            assert_eq!(maximum.with_typmod(-1), Some(constructor(None)));
+            assert_eq!(maximum.with_typmod(-2), None);
+            assert_eq!(maximum.with_typmod(256), None);
+        }
+    }
 
     struct LimitedWriter(usize);
 
@@ -534,7 +617,7 @@ mod tests {
                 "numeric(4,2)[]",
             ),
             (
-                BuiltinType::TimestampArray(Some(3)),
+                BuiltinType::TimestampArray(Some(TimePrecision::new(3))),
                 "timestamp(3) without time zone[]",
             ),
             (
@@ -648,7 +731,7 @@ mod tests {
             BuiltinType::TimestampTzArray,
         ] {
             for precision in 0..=6 {
-                let value = constructor(Some(precision));
+                let value = constructor(Some(TimePrecision::new(precision)));
                 assert_eq!(value.with_typmod(value.typmod()), Some(value));
                 assert_eq!(value.with_typmod(-1), Some(value.pg_type()));
             }

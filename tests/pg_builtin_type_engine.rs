@@ -9,7 +9,7 @@ mod postgres;
 
 use diesel::prelude::*;
 use sql_values::postgres::{
-    BuiltinType, CastError, CastValue, Literal, PgJsonb, cast_literal, cast_value,
+    BuiltinType, CastError, CastValue, Literal, PgJsonb, TimePrecision, cast_literal, cast_value,
 };
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
@@ -147,14 +147,14 @@ fn modifiers_match_format_type() {
     assert!(BitLength::new(83_886_081).is_none());
     for precision in [0, 1, 2, 3, 4, 5, 6, 7, 255] {
         for builtin in [
-            BuiltinType::Time(Some(precision)),
-            BuiltinType::TimeArray(Some(precision)),
-            BuiltinType::TimeTz(Some(precision)),
-            BuiltinType::TimeTzArray(Some(precision)),
-            BuiltinType::Timestamp(Some(precision)),
-            BuiltinType::TimestampArray(Some(precision)),
-            BuiltinType::TimestampTz(Some(precision)),
-            BuiltinType::TimestampTzArray(Some(precision)),
+            BuiltinType::Time(Some(TimePrecision::new(precision))),
+            BuiltinType::TimeArray(Some(TimePrecision::new(precision))),
+            BuiltinType::TimeTz(Some(TimePrecision::new(precision))),
+            BuiltinType::TimeTzArray(Some(TimePrecision::new(precision))),
+            BuiltinType::Timestamp(Some(TimePrecision::new(precision))),
+            BuiltinType::TimestampArray(Some(TimePrecision::new(precision))),
+            BuiltinType::TimestampTz(Some(TimePrecision::new(precision))),
+            BuiltinType::TimestampTzArray(Some(TimePrecision::new(precision))),
         ] {
             cases.push((builtin, i32::from(precision.min(6))));
         }
@@ -452,23 +452,29 @@ fn catalog_datetime_modifiers() {
         for (name, scalar, array) in [
             (
                 "time",
-                modifier.map(|modifier| BuiltinType::Time(Some(modifier))),
-                modifier.map(|modifier| BuiltinType::TimeArray(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::Time(Some(TimePrecision::new(modifier)))),
+                modifier.map(|modifier| BuiltinType::TimeArray(Some(TimePrecision::new(modifier)))),
             ),
             (
                 "timetz",
-                modifier.map(|modifier| BuiltinType::TimeTz(Some(modifier))),
-                modifier.map(|modifier| BuiltinType::TimeTzArray(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::TimeTz(Some(TimePrecision::new(modifier)))),
+                modifier
+                    .map(|modifier| BuiltinType::TimeTzArray(Some(TimePrecision::new(modifier)))),
             ),
             (
                 "timestamp",
-                modifier.map(|modifier| BuiltinType::Timestamp(Some(modifier))),
-                modifier.map(|modifier| BuiltinType::TimestampArray(Some(modifier))),
+                modifier.map(|modifier| BuiltinType::Timestamp(Some(TimePrecision::new(modifier)))),
+                modifier.map(|modifier| {
+                    BuiltinType::TimestampArray(Some(TimePrecision::new(modifier)))
+                }),
             ),
             (
                 "timestamptz",
-                modifier.map(|modifier| BuiltinType::TimestampTz(Some(modifier))),
-                modifier.map(|modifier| BuiltinType::TimestampTzArray(Some(modifier))),
+                modifier
+                    .map(|modifier| BuiltinType::TimestampTz(Some(TimePrecision::new(modifier)))),
+                modifier.map(|modifier| {
+                    BuiltinType::TimestampTzArray(Some(TimePrecision::new(modifier)))
+                }),
             ),
         ] {
             check_declaration(

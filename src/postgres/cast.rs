@@ -249,7 +249,7 @@ pub enum CastError {
 ///     "2026-01-01",
 /// );
 /// assert_eq!(
-///     cast(Literal::Quoted("2026-01-01 23:00:00.6"), BuiltinType::Timestamp(Some(0))).unwrap(),
+///     cast(Literal::Quoted("2026-01-01 23:00:00.6"), BuiltinType::Timestamp(Some(sql_values::postgres::TimePrecision::new(0)))).unwrap(),
 ///     "2026-01-01 23:00:01",
 /// );
 /// assert_eq!(cast(Literal::Quoted("today"), BuiltinType::Date), Err(CastError::Unsupported));
@@ -385,7 +385,7 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 /// );
 ///
 /// let late = PgTime::from_hms_micro(23, 59, 59, 990_000).unwrap();
-/// assert_eq!(cast(CastValue::Time(late), BuiltinType::Time(Some(1))), some("24:00:00"));
+/// assert_eq!(cast(CastValue::Time(late), BuiltinType::Time(Some(sql_values::postgres::TimePrecision::new(1)))), some("24:00:00"));
 /// let endless = CastValue::Timestamp(PgTimestamp::INFINITY);
 /// assert_eq!(cast(endless, BuiltinType::Time(None)), Ok(None));
 ///
@@ -406,9 +406,9 @@ pub fn cast_value(value: CastValue, target: BuiltinType) -> Result<Option<CastVa
     match (value, target) {
         (CastValue::Jsonb(value), _) => cast_jsonb(value, target),
         // `timestamp_time`, which gives `NULL` for an infinity.
-        (CastValue::Timestamp(at), BuiltinType::Time(precision)) => Ok(at
-            .time()
-            .map(|time| CastValue::Time(time.adjust_for_typmod(precision)))),
+        (CastValue::Timestamp(at), BuiltinType::Time(precision)) => Ok(at.time().map(|time| {
+            CastValue::Time(time.adjust_for_typmod(precision.map(super::TimePrecision::get)))
+        })),
         (value, _) => cast_non_null(value, target).map(Some),
     }
 }
@@ -499,25 +499,28 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
             let at = date
                 .to_timestamp()
                 .map_err(|_| CastError::DateOutOfRangeForTimestamp)?;
-            Ok(CastValue::Timestamp(at.adjust_for_typmod(precision)))
+            Ok(CastValue::Timestamp(at.adjust_for_typmod(
+                precision.map(super::TimePrecision::get),
+            )))
         }
         (CastValue::Timestamp(at), BuiltinType::Date) => Ok(CastValue::Date(at.date())),
-        (CastValue::Timestamp(at), BuiltinType::Timestamp(precision)) => {
-            Ok(CastValue::Timestamp(at.adjust_for_typmod(precision)))
-        }
-        (CastValue::TimestampTz(at), BuiltinType::TimestampTz(precision)) => {
-            Ok(CastValue::TimestampTz(at.adjust_for_typmod(precision)))
-        }
-        (CastValue::Time(time), BuiltinType::Time(precision)) => {
-            Ok(CastValue::Time(time.adjust_for_typmod(precision)))
-        }
+        (CastValue::Timestamp(at), BuiltinType::Timestamp(precision)) => Ok(CastValue::Timestamp(
+            at.adjust_for_typmod(precision.map(super::TimePrecision::get)),
+        )),
+        (CastValue::TimestampTz(at), BuiltinType::TimestampTz(precision)) => Ok(
+            CastValue::TimestampTz(at.adjust_for_typmod(precision.map(super::TimePrecision::get))),
+        ),
+        (CastValue::Time(time), BuiltinType::Time(precision)) => Ok(CastValue::Time(
+            time.adjust_for_typmod(precision.map(super::TimePrecision::get)),
+        )),
         // `timetz_time`, dropping the offset.
-        (CastValue::TimeTz(time), BuiltinType::Time(precision)) => {
-            Ok(CastValue::Time(time.time().adjust_for_typmod(precision)))
-        }
-        (CastValue::TimeTz(time), BuiltinType::TimeTz(precision)) => {
-            Ok(CastValue::TimeTz(time.adjust_for_typmod(precision)))
-        }
+        (CastValue::TimeTz(time), BuiltinType::Time(precision)) => Ok(CastValue::Time(
+            time.time()
+                .adjust_for_typmod(precision.map(super::TimePrecision::get)),
+        )),
+        (CastValue::TimeTz(time), BuiltinType::TimeTz(precision)) => Ok(CastValue::TimeTz(
+            time.adjust_for_typmod(precision.map(super::TimePrecision::get)),
+        )),
         (CastValue::Uuid(value), BuiltinType::Uuid) => Ok(CastValue::Uuid(value)),
         // `interval_time`, the clock of the microseconds, wrapped into one day.
         (CastValue::Interval(span), BuiltinType::Time(precision)) => {
@@ -526,7 +529,9 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
             }
             let time = PgTime::from_micros(span.microseconds.rem_euclid(USECS_PER_DAY))
                 .expect("a remainder of a day is a time");
-            Ok(CastValue::Time(time.adjust_for_typmod(precision)))
+            Ok(CastValue::Time(time.adjust_for_typmod(
+                precision.map(super::TimePrecision::get),
+            )))
         }
         (CastValue::Interval(span), BuiltinType::Interval(typmod)) => {
             interval_value(span.adjust_for_typmod(typmod))
@@ -730,16 +735,26 @@ fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError> {
             .map(CastValue::Date)
             .map_err(datetime_error),
         BuiltinType::Timestamp(precision) => PgTimestamp::parse(text, InputContext::new())
-            .map(|at| CastValue::Timestamp(at.adjust_for_typmod(precision)))
+            .map(|at| {
+                CastValue::Timestamp(at.adjust_for_typmod(precision.map(super::TimePrecision::get)))
+            })
             .map_err(datetime_error),
         BuiltinType::TimestampTz(precision) => PgTimestampTz::parse(text, InputContext::new())
-            .map(|at| CastValue::TimestampTz(at.adjust_for_typmod(precision)))
+            .map(|at| {
+                CastValue::TimestampTz(
+                    at.adjust_for_typmod(precision.map(super::TimePrecision::get)),
+                )
+            })
             .map_err(datetime_error),
         BuiltinType::Time(precision) => PgTime::parse(text, InputContext::new())
-            .map(|time| CastValue::Time(time.adjust_for_typmod(precision)))
+            .map(|time| {
+                CastValue::Time(time.adjust_for_typmod(precision.map(super::TimePrecision::get)))
+            })
             .map_err(datetime_error),
         BuiltinType::TimeTz(precision) => PgTimeTz::parse(text, InputContext::new())
-            .map(|time| CastValue::TimeTz(time.adjust_for_typmod(precision)))
+            .map(|time| {
+                CastValue::TimeTz(time.adjust_for_typmod(precision.map(super::TimePrecision::get)))
+            })
             .map_err(datetime_error),
         BuiltinType::Jsonb => PgJsonb::parse(text)
             .map(CastValue::Jsonb)

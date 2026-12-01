@@ -20,7 +20,8 @@ use diesel::{
     sql_types::{Bool, Text},
 };
 use sql_values::postgres::{
-    BuiltinType, ConstExpr, ConstExprContext, Literal, PgArray, PgValue, ShowType, cast_literal,
+    BuiltinType, ConstExpr, ConstExprContext, Literal, PgArray, PgValue, ShowType, TimePrecision,
+    cast_literal,
 };
 
 define_sql_function!(fn pg_get_viewdef(name: Text, pretty: Bool) -> Text);
@@ -184,10 +185,10 @@ fn pg18_constant_type_contexts() {
         BuiltinType::Numeric(NumericTypmod::new(8, 2)),
         BuiltinType::Bpchar(CharLength::new(4)),
         BuiltinType::Varchar(CharLength::new(4)),
-        BuiltinType::Timestamp(Some(3)),
-        BuiltinType::TimestampTz(Some(3)),
-        BuiltinType::Time(Some(3)),
-        BuiltinType::TimeTz(Some(3)),
+        BuiltinType::Timestamp(Some(TimePrecision::new(3))),
+        BuiltinType::TimestampTz(Some(TimePrecision::new(3))),
+        BuiltinType::Time(Some(TimePrecision::new(3))),
+        BuiltinType::TimeTz(Some(TimePrecision::new(3))),
         BuiltinType::Interval(
             IntervalTypmod::new(Some(IntervalFields::DayToSecond), Some(3)).unwrap(),
         ),
@@ -206,8 +207,14 @@ fn pg18_constant_type_contexts() {
         (BuiltinType::Numeric(NumericTypmod::new(8, 2)), "1.25"),
         (BuiltinType::Bpchar(CharLength::new(4)), "ab"),
         (BuiltinType::Varchar(CharLength::new(4)), "ab"),
-        (BuiltinType::Time(Some(3)), "12:34:56.1234"),
-        (BuiltinType::Timestamp(Some(3)), "2000-01-01 12:34:56.1234"),
+        (
+            BuiltinType::Time(Some(TimePrecision::new(3))),
+            "12:34:56.1234",
+        ),
+        (
+            BuiltinType::Timestamp(Some(TimePrecision::new(3))),
+            "2000-01-01 12:34:56.1234",
+        ),
     ] {
         let output = cast_literal(Literal::Quoted(literal), target.pg_type())
             .unwrap()

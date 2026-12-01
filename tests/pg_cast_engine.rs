@@ -21,7 +21,7 @@ use diesel::{
 use pg18::{connect, pg_nullable_text, pg_order, pg_text, quoted};
 use sql_values::postgres::{
     BuiltinType, CastError, CastValue, CharLength, IntegerType, IntervalFields, IntervalTypmod,
-    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, cast_literal, cast_value,
+    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, TimePrecision, cast_literal, cast_value,
     number_constant,
 };
 
@@ -52,20 +52,38 @@ fn targets() -> Vec<(&'static str, BuiltinType)> {
         ("bpchar", BuiltinType::Bpchar(None)),
         ("date", BuiltinType::Date),
         ("timestamp", BuiltinType::Timestamp(None)),
-        ("timestamp(0)", BuiltinType::Timestamp(Some(0))),
-        ("timestamp(3)", BuiltinType::Timestamp(Some(3))),
-        ("timestamp(6)", BuiltinType::Timestamp(Some(6))),
+        (
+            "timestamp(0)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(0))),
+        ),
+        (
+            "timestamp(3)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(3))),
+        ),
+        (
+            "timestamp(6)",
+            BuiltinType::Timestamp(Some(TimePrecision::new(6))),
+        ),
         ("timestamptz", BuiltinType::TimestampTz(None)),
-        ("timestamptz(0)", BuiltinType::TimestampTz(Some(0))),
+        (
+            "timestamptz(0)",
+            BuiltinType::TimestampTz(Some(TimePrecision::new(0))),
+        ),
         ("time", BuiltinType::Time(None)),
-        ("time(0)", BuiltinType::Time(Some(0))),
-        ("time(1)", BuiltinType::Time(Some(1))),
-        ("time(3)", BuiltinType::Time(Some(3))),
-        ("time(6)", BuiltinType::Time(Some(6))),
-        ("time(9)", BuiltinType::Time(Some(9))),
+        ("time(0)", BuiltinType::Time(Some(TimePrecision::new(0)))),
+        ("time(1)", BuiltinType::Time(Some(TimePrecision::new(1)))),
+        ("time(3)", BuiltinType::Time(Some(TimePrecision::new(3)))),
+        ("time(6)", BuiltinType::Time(Some(TimePrecision::new(6)))),
+        ("time(9)", BuiltinType::Time(Some(TimePrecision::new(9)))),
         ("timetz", BuiltinType::TimeTz(None)),
-        ("timetz(0)", BuiltinType::TimeTz(Some(0))),
-        ("timetz(1)", BuiltinType::TimeTz(Some(1))),
+        (
+            "timetz(0)",
+            BuiltinType::TimeTz(Some(TimePrecision::new(0))),
+        ),
+        (
+            "timetz(1)",
+            BuiltinType::TimeTz(Some(TimePrecision::new(1))),
+        ),
         ("interval", interval(None, None)),
         ("interval(0)", interval(None, Some(0))),
         ("interval year", interval(Some(IntervalFields::Year), None)),

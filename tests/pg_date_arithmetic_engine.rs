@@ -12,7 +12,7 @@ mod postgres;
 
 use answers::{Answer, compare, quoted};
 use sql_values::postgres::{
-    BuiltinType, CastValue, InputContext, Literal, PgDate, PgTimestamp, cast_literal,
+    BuiltinType, CastValue, InputContext, Literal, PgDate, PgTimestamp, TimePrecision, cast_literal,
 };
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
@@ -76,7 +76,7 @@ fn date(text: &str) -> PgDate {
 fn timestamp(text: &str, type_name: &str) -> PgTimestamp {
     let target = match type_name {
         "timestamp" => BuiltinType::Timestamp(None),
-        _ => BuiltinType::Timestamp(Some(0)),
+        _ => BuiltinType::Timestamp(Some(TimePrecision::new(0))),
     };
     match cast_literal(Literal::Quoted(text), target) {
         Ok(CastValue::Timestamp(at)) => at,

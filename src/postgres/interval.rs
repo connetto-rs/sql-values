@@ -119,7 +119,11 @@ impl PgInterval {
     /// assert_eq!(last.adjust_for_typmod(whole), Err(IntervalError::OutOfRange));
     /// ```
     pub fn adjust_for_typmod(mut self, typmod: IntervalTypmod) -> Result<Self, IntervalError> {
-        adjust_interval_for_typmod(&mut self, typmod.range(), typmod.precision)?;
+        adjust_interval_for_typmod(
+            &mut self,
+            typmod.range(),
+            typmod.precision.map(super::TimePrecision::get),
+        )?;
         Ok(self)
     }
 }
@@ -285,11 +289,8 @@ impl IntervalFields {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct IntervalTypmod {
     fields: Option<IntervalFields>,
-    precision: Option<u8>,
+    precision: Option<super::TimePrecision>,
 }
-
-/// The most fractional-second digits an interval keeps.
-const MAX_INTERVAL_PRECISION: u8 = 6;
 
 impl IntervalTypmod {
     /// Preserves every field without rounding fractional seconds.
@@ -303,7 +304,10 @@ impl IntervalTypmod {
         if self.fields.is_none() && self.precision.is_none() {
             -1
         } else {
-            (i32::from(self.range()) << 16) | self.precision.map_or(0xffff, i32::from)
+            (i32::from(self.range()) << 16)
+                | self
+                    .precision
+                    .map_or(0xffff, |precision| i32::from(precision.get()))
         }
     }
 
@@ -352,8 +356,8 @@ impl IntervalTypmod {
     #[must_use]
     pub const fn new(fields: Option<IntervalFields>, precision: Option<u8>) -> Option<Self> {
         let precision = match precision {
-            Some(precision) if precision > MAX_INTERVAL_PRECISION => Some(MAX_INTERVAL_PRECISION),
-            precision => precision,
+            Some(precision) => Some(super::TimePrecision::new(precision)),
+            None => None,
         };
         Some(Self { fields, precision })
     }
@@ -454,5 +458,9 @@ pub fn parse_interval_typmod(
     text: &str,
     typmod: IntervalTypmod,
 ) -> Result<PgInterval, IntervalError> {
-    interval_in(text, typmod.range(), typmod.precision)
+    interval_in(
+        text,
+        typmod.range(),
+        typmod.precision.map(super::TimePrecision::get),
+    )
 }
