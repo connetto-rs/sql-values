@@ -1,5 +1,6 @@
 //! `text ~ pattern` answered as PostgreSQL 18 answers it without flags, for every generated
-//! pattern the subset `PgRegex` takes, each of which PostgreSQL compiles.
+//! pattern the subset `PgRegex` takes, each of which PostgreSQL compiles, and every character's
+//! membership of every character class.
 
 #[path = "support/answers.rs"]
 #[expect(
@@ -15,11 +16,17 @@ mod exit_slot;
 mod postgres;
 
 use answers::{Answer, compare, quoted};
+use diesel::{RunQueryDsl, dsl::sql, sql_types::Text};
 use sql_values::postgres::PgRegex;
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
 
 const PG18_TAG: &str = "18.6";
+
+const CLASSES: [&str; 14] = [
+    "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
+    "space", "upper", "word", "xdigit",
+];
 
 /// A xorshift generator, so every run draws the same patterns and texts.
 struct Draws(u64);
@@ -68,7 +75,22 @@ impl Draws {
                 .to_owned(),
             2 => self
                 .pick(&[
-                    "[ab]", "[^a]", "[a-c]", "[-a]", "[a-]", "[^-é]", "[^\n]", "[a^]",
+                    "[ab]",
+                    "[^a]",
+                    "[a-c]",
+                    "[-a]",
+                    "[a-]",
+                    "[^-é]",
+                    "[^\n]",
+                    "[a^]",
+                    "[[:space:]]",
+                    "[^[:alpha:]]",
+                    "[[:digit:]a-c]",
+                    "[[:punct:][:upper:]]",
+                    "[^[:space:]/?#]",
+                    "[[:word:]-]",
+                    "[[]",
+                    "[[:lower:]é]",
                 ])
                 .to_owned(),
             3 => self.pick(&["a", "b", "ab", "ba"]).to_owned(),
@@ -84,8 +106,37 @@ impl Draws {
         (0..1 + self.below(8))
             .map(|_| {
                 self.pick(&[
-                    "a", "b", ".", "^", "$", "(", ")", "|", "*", "+", "?", "{", "}", "[", "]", "-",
-                    "\\", ":", ",", "0", "1", "2", "=", "!", "<", "#", "é",
+                    "a",
+                    "b",
+                    ".",
+                    "^",
+                    "$",
+                    "(",
+                    ")",
+                    "|",
+                    "*",
+                    "+",
+                    "?",
+                    "{",
+                    "}",
+                    "[",
+                    "]",
+                    "-",
+                    "\\",
+                    ":",
+                    ",",
+                    "0",
+                    "1",
+                    "2",
+                    "=",
+                    "!",
+                    "<",
+                    "#",
+                    "é",
+                    "[:alpha:]",
+                    "[:space:]",
+                    "[.",
+                    "[=",
                 ])
             })
             .collect()
@@ -93,7 +144,12 @@ impl Draws {
 
     fn text(&mut self) -> String {
         (0..self.below(6))
-            .map(|_| self.pick(&["a", "b", "c", "-", ".", "é", "\n", "$", "*"]))
+            .map(|_| {
+                self.pick(&[
+                    "a", "b", "c", "-", ".", "é", "\n", "$", "*", " ", "\u{2000}", "\u{a0}", "A",
+                    "1", "_", "\t", "?", "[", "Σ",
+                ])
+            })
             .collect()
     }
 }
@@ -123,6 +179,28 @@ fn push_cases(
     true
 }
 
+/// The pattern `shape` makes of the largest count up to 255 the subset takes.
+fn largest_taken(shape: impl Fn(usize) -> String) -> String {
+    (0..=255)
+        .rev()
+        .map(shape)
+        .find(|pattern| PgRegex::new(pattern).is_ok())
+        .expect("the subset takes a count of 0")
+}
+
+/// The code points from U+0001 on where `member` starts or stops holding.
+fn flips(member: impl Fn(char) -> bool) -> Vec<u32> {
+    let mut previous = false;
+    ('\u{1}'..=char::MAX)
+        .filter(|&character| {
+            let flipped = member(character) != previous;
+            previous ^= flipped;
+            flipped
+        })
+        .map(u32::from)
+        .collect()
+}
+
 #[test]
 fn matches_as_postgresql_does() {
     let mut draws = Draws(0x5eed_1e55_0f0d_d1ce);
@@ -132,9 +210,31 @@ fn matches_as_postgresql_does() {
         "(a{255}){37}",
         "a{0,255}?b",
         &format!("{}a{}", "(".repeat(64), ")".repeat(64)),
+        "^https://[^[:space:]/?#]+$",
     ] {
         assert!(
             push_cases(&mut cases, &mut draws, pattern, 6),
+            "{pattern:?}"
+        );
+    }
+    let low: String = ('\u{100}'..'\u{2f4}').collect();
+    let high: String = ('\u{4e00}'..'\u{4e32}').collect();
+    let few_high: String = ('\u{4e00}'..'\u{4e05}').collect();
+    let every: String = CLASSES.iter().map(|name| format!("[[:{name}:]]")).collect();
+    let every_negated: String = CLASSES
+        .iter()
+        .map(|name| format!("[^[:{name}:]]"))
+        .collect();
+    for pattern in [
+        largest_taken(|count| format!("{low}([^a]{{255}}){{{count}}}")),
+        largest_taken(|count| format!("({every}){{{count}}}")),
+        largest_taken(|count| format!("({every_negated}){{{count}}}")),
+        largest_taken(|count| format!("(([[:alpha:]]){{255}}){{{count}}}")),
+        largest_taken(|count| format!("{high}([^[:alpha:][:space:]]{{255}}){{{count}}}")),
+        largest_taken(|count| format!("({few_high}{every}){{{count}}}")),
+    ] {
+        assert!(
+            push_cases(&mut cases, &mut draws, &pattern, 2),
             "{pattern:?}"
         );
     }
@@ -155,4 +255,46 @@ fn matches_as_postgresql_does() {
         "the subset took {grammar_taken} grammar and {soup_taken} soup patterns",
     );
     compare(&mut answers::connect(&PG18, PG18_TAG), cases);
+}
+
+/// Every character's membership of every class, as PostgreSQL answers `chr(code) ~ '[[:name:]]'`.
+#[test]
+fn classes_hold_what_postgresql_holds() {
+    let mut conn = postgres::connect(&PG18, PG18_TAG);
+    for name in CLASSES {
+        let class = format!("[[:{name}:]]");
+        let regex = PgRegex::new(&class).unwrap_or_else(|error| panic!("{class}: {error}"));
+        let crate_flips = flips(|character| regex.is_match(character.encode_utf8(&mut [0; 4])));
+        // Raw SQL, since `generate_series` and a window function have no DSL form.
+        let listed: String = diesel::select(sql::<Text>(&format!(
+            "(WITH members AS (
+                 SELECT code, chr(code) ~ '{class}' AS member
+                 FROM generate_series(1, 1114111) AS code
+                 WHERE code NOT BETWEEN 55296 AND 57343
+             )
+             SELECT coalesce(string_agg(code::text, ',' ORDER BY code), '')
+             FROM (
+                 SELECT code, member, lag(member, 1, false) OVER (ORDER BY code) AS previous
+                 FROM members
+             ) AS flips
+             WHERE member <> previous)"
+        )))
+        .get_result(&mut conn)
+        .unwrap_or_else(|error| panic!("{class}: {error}"));
+        let postgres_flips: Vec<u32> = listed
+            .split(',')
+            .filter(|code| !code.is_empty())
+            .map(|code| code.parse().expect("a code point"))
+            .collect();
+        let first_difference = crate_flips
+            .iter()
+            .zip(&postgres_flips)
+            .find(|(ours, theirs)| ours != theirs);
+        assert!(
+            first_difference.is_none() && crate_flips.len() == postgres_flips.len(),
+            "{class} flips at {first_difference:?} (crate, PostgreSQL), {} and {} flips",
+            crate_flips.len(),
+            postgres_flips.len(),
+        );
+    }
 }
