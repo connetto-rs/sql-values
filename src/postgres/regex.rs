@@ -2,19 +2,32 @@
 //! flags are decided here.
 //!
 //! A pattern of the subset holds literal characters, `\` before an ASCII punctuation character,
-//! `.`, bracket expressions of characters and ranges, `^`, `$`, capturing and `(?:` groups,
-//! alternation, and the quantifiers `*`, `+`, `?` and `{m}`, `{m,}`, `{m,n}`, greedy or not. It
-//! holds no back reference, lookaround, class, escape letter, director or embedded option, so
-//! PostgreSQL matches it through the search DFA alone and runs no recursion that may outgrow the
-//! stack.
+//! `.`, bracket expressions of characters, ranges and character classes such as `[:space:]`, `^`,
+//! `$`, capturing and `(?:` groups, alternation, and the quantifiers `*`, `+`, `?` and `{m}`,
+//! `{m,}`, `{m,n}`, greedy or not. It holds no back reference, lookaround, escape letter,
+//! collating element, equivalence class, director or embedded option, so PostgreSQL matches it
+//! through the search DFA alone and runs no recursion that may outgrow the stack.
+
+mod class;
 
 use alloc::{boxed::Box, vec, vec::Vec};
+
+use class::Class;
 
 const DUPMAX: usize = 255;
 
 const GROUP_DEPTH_LIMIT: usize = 64;
 
 const EXPANDED_SIZE_LIMIT: usize = 10_000;
+
+/// PostgreSQL's `MAX_SIMPLE_CHR`, past which a character takes its colour from a map whose rows
+/// are the ranges the pattern mentions and whose columns are the combinations of the classes
+/// asking the locale.
+const LAST_SIMPLE: char = '\u{7ff}';
+
+const COLOR_LIMIT: usize = 16_000;
+
+const ARCS_PER_ELEMENT: usize = 32;
 
 /// Why [`PgRegex::new`] refuses a pattern, naming its first construct outside the subset, which
 /// PostgreSQL may take or refuse.
@@ -59,12 +72,13 @@ pub enum RegexError {
     /// `***` opening the pattern, such as `***=`.
     #[error("the regular expression subset takes no director such as ***=")]
     Director,
-    /// A `[` inside a bracket expression, opening a character class such as `[:alpha:]`, a
-    /// collating element or an equivalence class, or standing for itself.
-    #[error("the regular expression subset takes no [ inside a bracket expression")]
-    BracketClass,
+    /// A collating element such as `[.a.]` or an equivalence class such as `[=a=]` inside a
+    /// bracket expression.
+    #[error("the regular expression subset takes no collating element or equivalence class")]
+    CollatingElement,
     /// A bracket expression opening with `]`, holding a `-` that is neither first, last nor
-    /// between the ends of a range, or holding a range whose end precedes its start.
+    /// between the ends of a range, holding a range whose end precedes its start or is a
+    /// character class, or naming a character class PostgreSQL does not know.
     #[error("the regular expression subset takes no bracket expression of this form")]
     BracketForm,
     /// A count in a bound past 255, PostgreSQL's `DUPMAX`.
@@ -86,7 +100,9 @@ pub enum RegexError {
     #[error("the regular expression subset takes no groups nested past 64 deep")]
     TooDeep,
     /// A pattern past 10000 elements once its bounded repetitions are copied out, as
-    /// PostgreSQL's compiler copies them.
+    /// PostgreSQL's compiler copies them, an element weighing more for every 32 arcs its
+    /// colours may draw, or a pattern that may split the characters into more than 16000
+    /// colours.
     #[error("the regular expression subset takes no pattern expanding past 10000 elements")]
     TooLarge,
 }
@@ -132,17 +148,41 @@ enum Node {
 
 impl Node {
     /// The size of the pattern with its bounded repetitions copied out, as PostgreSQL's compiler
-    /// copies them.
-    fn expanded_size(&self, sets: &[Set]) -> usize {
+    /// copies them, each element weighing one more for every [`ARCS_PER_ELEMENT`] arcs its
+    /// colours may draw.
+    fn expanded_size(&self, sets: &[Set], colors: Colors) -> usize {
         match self {
-            Self::Char(_) | Self::Any | Self::Start | Self::End => 1,
-            Self::Set(index) => 1 + sets[*index].ranges.len(),
+            Self::Char(character) => 1 + colors.char_arcs(*character) / ARCS_PER_ELEMENT,
+            Self::Any | Self::Start | Self::End => 1,
+            Self::Set(index) => {
+                let set = &sets[*index];
+                1 + set.ranges.len() + set.classes.len() + set.arcs(colors) / ARCS_PER_ELEMENT
+            }
             Self::Concat(nodes) | Self::Alternation(nodes) => nodes.iter().fold(1, |size, node| {
-                size.saturating_add(node.expanded_size(sets))
+                size.saturating_add(node.expanded_size(sets, colors))
             }),
             Self::Repeat { node, min, max } => node
-                .expanded_size(sets)
+                .expanded_size(sets, colors)
                 .saturating_mul(max.unwrap_or(*min) + 1),
+        }
+    }
+}
+
+/// Bounds on the colours PostgreSQL's compiler splits the characters into for a pattern, a
+/// character or bracket expression drawing one arc of the automaton per colour it covers.
+#[derive(Debug, Clone, Copy)]
+struct Colors {
+    total: usize,
+    /// The columns of the colour map past [`LAST_SIMPLE`].
+    high_columns: usize,
+}
+
+impl Colors {
+    fn char_arcs(self, character: char) -> usize {
+        if character <= LAST_SIMPLE {
+            1
+        } else {
+            self.high_columns
         }
     }
 }
@@ -152,14 +192,32 @@ impl Node {
 struct Set {
     negated: bool,
     ranges: Vec<(char, char)>,
+    classes: Vec<Class>,
 }
 
 impl Set {
     fn contains(&self, character: char) -> bool {
-        self.ranges
+        (self
+            .ranges
             .iter()
             .any(|(low, high)| (*low..=*high).contains(&character))
+            || self.classes.iter().any(|class| class.contains(character)))
             != self.negated
+    }
+
+    /// A bound on the arcs the set draws, one per colour it covers.
+    fn arcs(&self, colors: Colors) -> usize {
+        if self.negated || !self.classes.is_empty() {
+            return colors.total;
+        }
+        self.ranges
+            .iter()
+            .map(|(low, high)| {
+                usize::try_from(u32::from(*high) - u32::from(*low))
+                    .map_or(usize::MAX, |width| width.saturating_add(1))
+            })
+            .fold(0, usize::saturating_add)
+            .min(colors.total)
     }
 }
 
@@ -167,9 +225,68 @@ struct Parser<'pattern> {
     rest: &'pattern str,
     depth: usize,
     sets: Vec<Set>,
+    /// A bound on the times the characters up to [`LAST_SIMPLE`] the pattern mentions start or
+    /// stop a run of one colour.
+    low_flips: usize,
+    /// The characters and ranges past [`LAST_SIMPLE`] the pattern mentions.
+    high_ranges: usize,
+    /// The distinct classes the pattern mentions.
+    classes: Vec<Class>,
 }
 
 impl Parser<'_> {
+    fn new(pattern: &str) -> Parser<'_> {
+        Parser {
+            rest: pattern,
+            depth: 0,
+            sets: Vec::new(),
+            low_flips: 0,
+            high_ranges: 0,
+            classes: Vec::new(),
+        }
+    }
+
+    /// Count the characters `low` through `high` towards the pattern's colours.
+    fn mention(&mut self, low: char, high: char) {
+        if low <= LAST_SIMPLE {
+            self.low_flips += 2;
+        }
+        if high > LAST_SIMPLE {
+            self.high_ranges += 1;
+        }
+    }
+
+    /// Count `class` towards the pattern's colours.
+    fn mention_class(&mut self, class: Class) {
+        if !self.classes.contains(&class) {
+            self.low_flips += class.flips_through(LAST_SIMPLE);
+            self.classes.push(class);
+        }
+    }
+
+    fn colors(&self) -> Colors {
+        let simple = usize::try_from(u32::from(LAST_SIMPLE)).map_or(usize::MAX, |last| last + 1);
+        let asking = self
+            .classes
+            .iter()
+            .filter(|class| class.asks_locale())
+            .count();
+        let high_columns = 1 << asking;
+        let high_rows = self.high_ranges.saturating_mul(2).saturating_add(1);
+        Colors {
+            total: (self.low_flips + 1)
+                .min(simple)
+                .saturating_add(high_rows.saturating_mul(high_columns)),
+            high_columns,
+        }
+    }
+
+    /// The literal `character`, counted towards the pattern's colours.
+    fn literal(&mut self, character: char) -> Node {
+        self.mention(character, character);
+        Node::Char(character)
+    }
+
     fn peek(&self) -> Option<char> {
         self.rest.chars().next()
     }
@@ -259,12 +376,12 @@ impl Parser<'_> {
             '$' => Ok(Node::End),
             '[' => self.set(),
             '\\' => match self.next() {
-                Some(escaped) if escaped.is_ascii_punctuation() => Ok(Node::Char(escaped)),
+                Some(escaped) if escaped.is_ascii_punctuation() => Ok(self.literal(escaped)),
                 escaped => Err(RegexError::escape(escaped)),
             },
             '*' | '+' | '?' | '{' => Err(RegexError::QuantifierOperand),
             ']' | '}' => Err(RegexError::Unbalanced),
-            literal => Ok(Node::Char(literal)),
+            literal => Ok(self.literal(literal)),
         }
     }
 
@@ -307,21 +424,33 @@ impl Parser<'_> {
 
     /// The bracket expression after its `[`.
     fn set(&mut self) -> Result<Node, RegexError> {
-        let negated = self.eat('^');
-        let mut ranges = Vec::new();
+        let mut set = Set {
+            negated: self.eat('^'),
+            ranges: Vec::new(),
+            classes: Vec::new(),
+        };
         if self.eat('-') {
-            ranges.push(('-', '-'));
+            self.mention('-', '-');
+            set.ranges.push(('-', '-'));
         }
         loop {
             let low = match self.next() {
                 None => return Err(RegexError::Unbalanced),
-                Some(']') if !ranges.is_empty() => break,
+                Some(']') if !set.ranges.is_empty() || !set.classes.is_empty() => break,
                 Some('-') if self.eat(']') => {
-                    ranges.push(('-', '-'));
+                    self.mention('-', '-');
+                    set.ranges.push(('-', '-'));
                     break;
                 }
                 Some(']' | '-') => return Err(RegexError::BracketForm),
-                Some('[') => return Err(RegexError::BracketClass),
+                Some('[') => match self.bracket_class()? {
+                    Some(class) => {
+                        self.mention_class(class);
+                        set.classes.push(class);
+                        continue;
+                    }
+                    None => '[',
+                },
                 Some('\\') => return Err(RegexError::bracket_escape(self.next())),
                 Some(low) => low,
             };
@@ -329,20 +458,41 @@ impl Parser<'_> {
                 Some(high) if self.peek() == Some('-') && high != ']' => {
                     self.next();
                     self.next();
-                    high
+                    match high {
+                        '[' => match self.bracket_class()? {
+                            Some(_) => return Err(RegexError::BracketForm),
+                            None => '[',
+                        },
+                        '\\' => return Err(RegexError::bracket_escape(self.next())),
+                        '-' => return Err(RegexError::BracketForm),
+                        high => high,
+                    }
                 }
                 _ => low,
             };
-            match high {
-                '[' => return Err(RegexError::BracketClass),
-                '\\' => return Err(RegexError::bracket_escape(self.next())),
-                '-' => return Err(RegexError::BracketForm),
-                high if high < low => return Err(RegexError::BracketForm),
-                high => ranges.push((low, high)),
+            if high < low {
+                return Err(RegexError::BracketForm);
             }
+            self.mention(low, high);
+            set.ranges.push((low, high));
         }
-        self.sets.push(Set { negated, ranges });
+        self.sets.push(set);
         Ok(Node::Set(self.sets.len() - 1))
+    }
+
+    /// The class a `[` inside a bracket expression opens, or `None` when it stands for itself.
+    fn bracket_class(&mut self) -> Result<Option<Class>, RegexError> {
+        match self.peek() {
+            Some(':') => {
+                let (name, rest) = self.rest[1..]
+                    .split_once(":]")
+                    .ok_or(RegexError::Unbalanced)?;
+                self.rest = rest;
+                Class::named(name).map(Some).ok_or(RegexError::BracketForm)
+            }
+            Some('.' | '=') => Err(RegexError::CollatingElement),
+            _ => Ok(None),
+        }
     }
 
     /// The bounds of a `{m}`, `{m,}` or `{m,n}` quantifier after its `{`.
@@ -395,10 +545,15 @@ enum Step {
 /// automaton that answers `text ~ pattern` without flags for any text.
 ///
 /// The subset holds literal characters, `\` before an ASCII punctuation character, `.`, bracket
-/// expressions of characters and ranges, `^`, `$`, capturing and `(?:` groups, alternation, and
-/// `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}`, greedy or not. PostgreSQL compiles every pattern of
-/// the subset, and a pattern holding anything else is refused with the [`RegexError`] naming its
-/// first construct the subset does not take.
+/// expressions of characters, ranges and character classes, `^`, `$`, capturing and `(?:`
+/// groups, alternation, and `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}`, greedy or not. PostgreSQL
+/// compiles every pattern of the subset, and a pattern holding anything else is refused with the
+/// [`RegexError`] naming its first construct the subset does not take.
+///
+/// The classes `[:alnum:]`, `[:alpha:]`, `[:ascii:]`, `[:blank:]`, `[:cntrl:]`, `[:digit:]`,
+/// `[:graph:]`, `[:lower:]`, `[:print:]`, `[:punct:]`, `[:space:]`, `[:upper:]`, `[:word:]` and
+/// `[:xdigit:]` match as in a UTF-8 database whose `LC_CTYPE` is glibc 2.41's `en_US.utf8`, the
+/// locale of the `postgres:18.6` Docker image, so `[:space:]` holds U+3000 and not U+00A0.
 ///
 /// ```
 /// use sql_values::postgres::{PgRegex, RegexError};
@@ -409,6 +564,11 @@ enum Step {
 /// .unwrap();
 /// assert!(list.is_match("resources:read,notes:insert"));
 /// assert!(!list.is_match("resources:read,"));
+///
+/// let url = PgRegex::new("^https://[^[:space:]/?#]+").unwrap();
+/// assert!(url.is_match("https://example.com/notes"));
+/// assert!(!url.is_match("https://\u{3000}example.com"));
+/// assert!(url.is_match("https://\u{a0}example.com"));
 ///
 /// assert_eq!(PgRegex::new(r"\d+").unwrap_err(), RegexError::ClassEscape);
 /// assert_eq!(PgRegex::new("(?=a)").unwrap_err(), RegexError::Lookaround);
@@ -426,22 +586,20 @@ impl PgRegex {
     /// # Errors
     ///
     /// The [`RegexError`] naming the first construct of `pattern` outside the subset, or
-    /// [`RegexError::TooLarge`] for a pattern whose bounded repetitions copy out past the subset's
-    /// size limit.
+    /// [`RegexError::TooLarge`] for a pattern past the subset's size limit.
     pub fn new(pattern: &str) -> Result<Self, RegexError> {
         if pattern.starts_with("***") {
             return Err(RegexError::Director);
         }
-        let mut parser = Parser {
-            rest: pattern,
-            depth: 0,
-            sets: Vec::new(),
-        };
+        let mut parser = Parser::new(pattern);
         let node = parser.alternation()?;
         if !parser.rest.is_empty() {
             return Err(RegexError::Unbalanced);
         }
-        if node.expanded_size(&parser.sets) > EXPANDED_SIZE_LIMIT {
+        let colors = parser.colors();
+        if colors.total > COLOR_LIMIT
+            || node.expanded_size(&parser.sets, colors) > EXPANDED_SIZE_LIMIT
+        {
             return Err(RegexError::TooLarge);
         }
         let mut regex = Self {
@@ -563,7 +721,7 @@ impl PgRegex {
 
 #[cfg(test)]
 mod tests {
-    use alloc::format;
+    use alloc::{format, string::String};
 
     use super::{PgRegex, RegexError};
 
@@ -602,6 +760,38 @@ mod tests {
             ("^x{2,3}$", "xxxx", false),
             (list, "resources:read,team_members:delete", true),
             (list, "resources:read,", false),
+            ("^https://[^[:space:]/?#]+$", "https://example.com", true),
+            ("^https://[^[:space:]/?#]+$", "https://exa mple.com", false),
+            (
+                "^https://[^[:space:]/?#]+$",
+                "https://exa\u{2000}mple.com",
+                false,
+            ),
+            (
+                "^https://[^[:space:]/?#]+$",
+                "https://exa\u{a0}mple.com",
+                true,
+            ),
+            ("^[^[:space:]]$", "\n", false),
+            ("^[[:alpha:]]+$", "Ωmega", true),
+            ("^[[:alpha:]]+$", "a1", false),
+            ("^[[:alnum:]_]+$", "a1_", true),
+            ("^[[:upper:]][[:lower:]]+$", "Élan", true),
+            ("^[[:digit:]]$", "٣", false),
+            ("^[[:punct:]]$", "¿", true),
+            ("^[[:word:]-]+$", "a-b_c", true),
+            ("^[-[:xdigit:]]+$", "-fF0", true),
+            ("^[[:blank:][:cntrl:]]+$", "\t \u{7f}\u{85}", true),
+            ("^[[:ascii:]]+$", "é", false),
+            ("^[[:graph:]]$", " ", false),
+            ("^[[:print:]]$", " ", true),
+            ("[[]", "[", true),
+            ("[a[]", "[", true),
+            ("^[A-[]$", "Z", true),
+            ("^[[-a]$", "_", true),
+            ("^[[[:digit:]]+$", "[1", true),
+            ("^[[:digit:][]+$", "1[", true),
+            ("^[[:alpha:]:]$", ":", true),
         ] {
             let regex = PgRegex::new(pattern).unwrap_or_else(|error| panic!("{pattern}: {error}"));
             assert_eq!(regex.is_match(text), expected, "{text:?} ~ {pattern:?}");
@@ -614,6 +804,12 @@ mod tests {
     fn names_the_first_construct_outside_the_subset() {
         let deep = format!("{}a{}", "(".repeat(65), ")".repeat(65));
         let nested = format!("{}a{}", "(".repeat(64), ")".repeat(64));
+        let complement: String = ('\u{100}'..='\u{2f3}').collect();
+        let complement = format!("{complement}([^a]{{255}}){{17}}");
+        let high: String = ('\u{4e00}'..'\u{4ec8}').collect();
+        let high = format!(
+            "{high}[[:alpha:]][[:punct:]][[:space:]][[:upper:]][[:lower:]][[:print:]][[:graph:]][[:word:]][[:alnum:]]"
+        );
         assert!(PgRegex::new(&nested).is_ok());
         for (pattern, expected) in [
             (r"\d", RegexError::ClassEscape),
@@ -638,8 +834,22 @@ mod tests {
             ("(?#x)a", RegexError::Comment),
             ("***=a", RegexError::Director),
             ("***:a", RegexError::Director),
-            ("[[:alpha:]]", RegexError::BracketClass),
-            ("[a-[]", RegexError::BracketClass),
+            ("[[.a.]]", RegexError::CollatingElement),
+            ("[[=a=]]", RegexError::CollatingElement),
+            ("[a-[.z.]]", RegexError::CollatingElement),
+            ("[[:foo:]]", RegexError::BracketForm),
+            ("[[:ALPHA:]]", RegexError::BracketForm),
+            ("[[::]]", RegexError::BracketForm),
+            ("[[:a]b:]]", RegexError::BracketForm),
+            ("[[:alpha:]-z]", RegexError::BracketForm),
+            ("[a-[:alpha:]]", RegexError::BracketForm),
+            ("[[:digit:]--]", RegexError::BracketForm),
+            ("[a-[]", RegexError::BracketForm),
+            ("[[:alpha]]", RegexError::Unbalanced),
+            ("[[:]]", RegexError::Unbalanced),
+            ("[[:alpha:]", RegexError::Unbalanced),
+            ("[[", RegexError::Unbalanced),
+            ("[[:space:]\\s]", RegexError::ClassEscape),
             ("[]a]", RegexError::BracketForm),
             ("[^]a]", RegexError::BracketForm),
             ("[a-c-e]", RegexError::BracketForm),
@@ -665,6 +875,8 @@ mod tests {
             ("a}", RegexError::Unbalanced),
             (deep.as_str(), RegexError::TooDeep),
             ("((a{100}){100}){100}", RegexError::TooLarge),
+            (complement.as_str(), RegexError::TooLarge),
+            (high.as_str(), RegexError::TooLarge),
         ] {
             assert_eq!(PgRegex::new(pattern).err(), Some(expected), "{pattern}");
         }
