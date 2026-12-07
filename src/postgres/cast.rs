@@ -635,17 +635,15 @@ fn numeric_input_error(error: NumericError) -> CastError {
     }
 }
 
-/// A `double precision`, the refusal of `float8in` as the cast error.
+/// A `double precision`, the refusal of `float8in`, which raises only a syntax error or an
+/// out-of-range error, as the cast error.
 fn float8_value(value: Result<PgFloat8, Float8Error>) -> Result<CastValue, CastError> {
-    value.map(CastValue::Float8).map_err(|error| match error {
-        Float8Error::InvalidInputSyntax => {
+    value.map(CastValue::Float8).map_err(|error| {
+        if error == Float8Error::InvalidInputSyntax {
             CastError::InvalidInputSyntax(BuiltinType::DoublePrecision)
+        } else {
+            CastError::ValueOutOfRange(BuiltinType::DoublePrecision)
         }
-        Float8Error::OutOfRange(_) => CastError::ValueOutOfRange(BuiltinType::DoublePrecision),
-        Float8Error::Overflow
-        | Float8Error::Underflow
-        | Float8Error::DivisionByZero
-        | Float8Error::NegativeSquareRoot => unreachable!("float8in computes nothing"),
     })
 }
 

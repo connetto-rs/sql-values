@@ -269,11 +269,9 @@ impl PgFloat8 {
     /// assert_eq!(PgFloat8::from(-1.0).checked_sqrt(), Err(Float8Error::NegativeSquareRoot));
     /// ```
     pub fn checked_sqrt(self) -> Result<Self, Float8Error> {
-        if self.0 < 0.0 {
-            Err(Float8Error::NegativeSquareRoot)
-        } else {
-            Ok(Self(sqrt(self.0)))
-        }
+        sqrt(self.0)
+            .map(Self)
+            .ok_or(Float8Error::NegativeSquareRoot)
     }
 
     /// `numeric_float8`, reading the text `numeric_out` prints as `float8in` reads it.

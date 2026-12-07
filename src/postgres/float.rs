@@ -80,11 +80,13 @@ pub(crate) fn ceil(value: f64) -> f64 {
     if whole < value { whole + 1.0 } else { whole }
 }
 
-/// `sqrt` of a double not below zero, correctly rounded as IEEE 754 requires.
-pub(crate) fn sqrt(value: f64) -> f64 {
-    debug_assert!(value >= 0.0 || value.is_nan(), "{value} is below zero");
+/// `sqrt`, correctly rounded as IEEE 754 requires, or `None` for a value below zero.
+pub(crate) fn sqrt(value: f64) -> Option<f64> {
+    if value < 0.0 {
+        return None;
+    }
     if value == 0.0 || !value.is_finite() {
-        return value;
+        return Some(value);
     }
     let bits = value.to_bits();
     let biased = i32::try_from(bits >> 52).expect("a positive double's exponent has 11 bits");
@@ -107,5 +109,5 @@ pub(crate) fn sqrt(value: f64) -> f64 {
     let half_power = (power - shift) / 2;
     let scale = f64::from_bits(u64::try_from(half_power + 1023).expect("a normal power") << 52);
     // Intended loss, rounding the 55 bits to the 53 a double keeps.
-    (marked as f64) * scale
+    Some((marked as f64) * scale)
 }
