@@ -115,6 +115,7 @@ fn targets() -> Vec<(&'static str, BuiltinType)> {
         ),
         ("jsonb", BuiltinType::Jsonb),
         ("uuid", BuiltinType::Uuid),
+        ("float8", BuiltinType::DoublePrecision),
     ]
 }
 
@@ -607,7 +608,30 @@ const VALUES: &[(&str, &str)] = &[
     ("40000", "bigint"),
     ("2147483648", "bigint"),
     ("-9223372036854775808", "bigint"),
+    ("9007199254740993", "bigint"),
     ("0", "numeric"),
+    ("0.1000000000000000055511151231257827", "numeric"),
+    ("1e400", "numeric"),
+    ("-1e-400", "numeric"),
+    ("0", "float8"),
+    ("-0", "float8"),
+    ("0.1", "float8"),
+    ("0.1234567890123456789", "float8"),
+    ("2.5", "float8"),
+    ("3.5", "float8"),
+    ("-2.5", "float8"),
+    ("32767.5", "float8"),
+    ("2147483647.5", "float8"),
+    ("-2147483648.5", "float8"),
+    ("1e20", "float8"),
+    ("9223372036854775807", "float8"),
+    ("-9223372036854775808", "float8"),
+    ("1e300", "float8"),
+    ("1.5e-7", "float8"),
+    ("4.9e-324", "float8"),
+    ("NaN", "float8"),
+    ("Infinity", "float8"),
+    ("-Infinity", "float8"),
     ("2.5", "numeric"),
     ("-2.5", "numeric"),
     ("1.50", "numeric"),
@@ -1094,6 +1118,7 @@ fn pg18_prints_and_converts_every_value() {
         ("12:00", "time"),
         ("12:00+01", "timetz"),
         ("90 minutes", "interval"),
+        ("0.1", "float8"),
     ] {
         let cast = cast_literal(Literal::Quoted(text), target(type_name))
             .unwrap_or_else(|error| panic!("{text:?}::{type_name}: {error}"));

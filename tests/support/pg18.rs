@@ -108,7 +108,10 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
     if let Some(error) = pg_jsonb_error(message, detail) {
         return CastError::Jsonb(error);
     }
-    let stem = match message.strip_prefix("value \"") {
+    let named_input = message
+        .strip_prefix("value \"")
+        .or_else(|| message.strip_prefix('"'));
+    let stem = match named_input {
         Some(rest) => {
             let (_, type_name) = rest
                 .split_once("\" is out of range for type ")
@@ -137,6 +140,7 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
         BuiltinType::Jsonb,
         BuiltinType::Uuid,
         BuiltinType::Interval(sql_values::postgres::IntervalTypmod::UNMODIFIED),
+        BuiltinType::DoublePrecision,
     ];
     let mut errors = vec![
         CastError::MalformedArrayLiteral,

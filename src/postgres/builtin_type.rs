@@ -376,6 +376,7 @@ impl BuiltinType {
                 | Self::Jsonb
                 | Self::Uuid
                 | Self::Interval(_)
+                | Self::DoublePrecision
         )
     }
 }
