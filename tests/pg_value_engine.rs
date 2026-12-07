@@ -23,8 +23,8 @@ use diesel::{
 
 define_sql_function!(fn set_config(setting: Text, value: Text, is_local: Bool) -> Text);
 use sql_values::postgres::{
-    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgTime, PgTimeTz, PgTimestampTz,
-    PgValue, parse_interval,
+    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgFloat8, PgTime, PgTimeTz,
+    PgTimestampTz, PgValue, parse_interval,
 };
 
 /// Each added type converts, prints and compares as its PostgreSQL operators do.
@@ -82,6 +82,24 @@ fn pg18_value_constants() {
                 "infinity",
             ],
         ),
+        (
+            "float8",
+            vec![
+                "-Infinity",
+                "-1.7976931348623157e308",
+                "-0.1",
+                "-4.9e-324",
+                "-0",
+                "0",
+                "4.9e-324",
+                "0.1",
+                "0.30000000000000004",
+                "1e15",
+                "Infinity",
+                "NaN",
+                "-NaN",
+            ],
+        ),
     ];
     let hasher = RandomState::new();
     for (type_name, literals) in groups {
@@ -96,6 +114,7 @@ fn pg18_value_constants() {
                     "time" => CastValue::Time(PgTime::parse(literal, context).unwrap()),
                     "timetz" => CastValue::TimeTz(PgTimeTz::parse(literal, context).unwrap()),
                     "interval" => CastValue::Interval(parse_interval(literal).unwrap()),
+                    "float8" => CastValue::Float8(PgFloat8::parse(literal).unwrap()),
                     _ => unreachable!(),
                 };
                 let value = PgValue::from(cast.clone());
@@ -157,6 +176,13 @@ fn pg18_setting_dependent_output() {
             CastValue::TimestampTz(
                 PgTimestampTz::parse("2026-01-01 00:00:00+00", InputContext::new()).unwrap(),
             ),
+        ),
+        (
+            "extra_float_digits",
+            "1",
+            "0",
+            "'0.30000000000000004'::float8",
+            CastValue::Float8(PgFloat8::parse("0.30000000000000004").unwrap()),
         ),
         (
             "IntervalStyle",

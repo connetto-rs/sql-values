@@ -14,6 +14,7 @@ use super::{
     bpchar::PgBpchar,
     cast::{CastError, CastValue},
     datetime::{PgDate, PgTime, PgTimeTz, PgTimestamp, PgTimestampTz},
+    float8::PgFloat8,
     integer::IntegerType,
     interval::PgInterval,
     jsonb::PgJsonb,
@@ -28,23 +29,31 @@ use super::{
 /// with a `timestamp` as `date_cmp_timestamp` does, equal to its midnight. A `text` compares by
 /// its bytes, as under the `C` collation, and so do the strings in a `jsonb`. A `uuid` compares by
 /// its bytes, as `uuid_cmp` does. Each remaining variant has a separate comparison family,
-/// ordered after `uuid` in the order `bpchar`, `timestamptz`, `time`, `timetz`, `interval`.
-/// Cross-family comparisons require the caller's coercion and session settings.
+/// ordered after `uuid` in the order `bpchar`, `timestamptz`, `time`, `timetz`, `interval`,
+/// `double precision`. A `double precision` stands apart from the integers and `numeric`, since
+/// PostgreSQL compares them by casting the other side to `double precision`, which equates two
+/// different `numeric` values with one double. Cross-family comparisons require the caller's
+/// coercion and session settings.
 ///
-/// Its [`Display`](fmt::Display) uses `DateStyle` `ISO`, `TimeZone` `UTC` and `IntervalStyle`
-/// `postgres`, as [`CastValue`]'s does.
+/// Its [`Display`](fmt::Display) uses `DateStyle` `ISO`, `TimeZone` `UTC`, `IntervalStyle`
+/// `postgres` and `extra_float_digits` `1`, as [`CastValue`]'s does.
 ///
 /// ```
 /// extern crate alloc;
 ///
 /// use alloc::collections::BTreeSet;
 ///
-/// use sql_values::postgres::{InputContext, PgDate, PgNumeric, PgTimestamp, PgValue};
+/// use sql_values::postgres::{InputContext, PgDate, PgFloat8, PgNumeric, PgTimestamp, PgValue};
 ///
 /// let four = PgValue::Numeric(PgNumeric::parse("4.00").unwrap());
 /// assert_eq!(PgValue::Integer(4), four);
 /// assert!(PgValue::Integer(5) > four);
 /// assert_eq!(BTreeSet::from([PgValue::Integer(4), four]).len(), 1);
+///
+/// let tenth = PgValue::Float8(PgFloat8::from(0.1));
+/// let exact_tenth = PgValue::Numeric(PgNumeric::parse("0.1").unwrap());
+/// assert_ne!(tenth, exact_tenth);
+/// assert_eq!(BTreeSet::from([tenth, exact_tenth]).len(), 2);
 ///
 /// let day = PgValue::Date(PgDate::from_ymd(2026, 1, 1).unwrap());
 /// let midnight = PgTimestamp::parse("2026-01-01 00:00", InputContext::new()).unwrap();
@@ -84,6 +93,9 @@ pub enum PgValue {
     TimeTz(PgTimeTz),
     /// An `interval`, compared with months as 30 days and days as 24 hours.
     Interval(PgInterval),
+    /// A `double precision`, compared as `float8_cmp_internal` does, with `NaN` above every
+    /// other value and `-0` equal to `0`.
+    Float8(PgFloat8),
 }
 
 impl PgValue {
@@ -102,6 +114,7 @@ impl PgValue {
             Self::Time(_) => 9,
             Self::TimeTz(_) => 10,
             Self::Interval(_) => 11,
+            Self::Float8(_) => 12,
         }
     }
 
@@ -138,6 +151,7 @@ impl PgValue {
             Self::Time(value) => CastValue::Time(value),
             Self::TimeTz(value) => CastValue::TimeTz(value),
             Self::Interval(value) => CastValue::Interval(value),
+            Self::Float8(value) => CastValue::Float8(value),
             Self::Array(_) => return Err(CastError::Unsupported),
         })
     }
@@ -207,7 +221,11 @@ impl PgValue {
     /// Whether output is independent of session settings, including nested array elements.
     fn has_stable_output(&self) -> bool {
         match self {
-            Self::Date(_) | Self::Timestamp(_) | Self::TimestampTz(_) | Self::Interval(_) => false,
+            Self::Date(_)
+            | Self::Timestamp(_)
+            | Self::TimestampTz(_)
+            | Self::Interval(_)
+            | Self::Float8(_) => false,
             Self::Array(array) => array
                 .elements()
                 .iter()
@@ -237,6 +255,7 @@ impl From<CastValue> for PgValue {
             CastValue::Time(value) => Self::Time(value),
             CastValue::TimeTz(value) => Self::TimeTz(value),
             CastValue::Interval(value) => Self::Interval(value),
+            CastValue::Float8(value) => Self::Float8(value),
         }
     }
 }
@@ -276,6 +295,7 @@ impl Ord for PgValue {
             (Self::Time(left), Self::Time(right)) => left.cmp(right),
             (Self::TimeTz(left), Self::TimeTz(right)) => left.cmp(right),
             (Self::Interval(left), Self::Interval(right)) => left.cmp(right),
+            (Self::Float8(left), Self::Float8(right)) => left.cmp(right),
             (left, right) => left.family().cmp(&right.family()),
         }
     }
@@ -303,6 +323,7 @@ impl Hash for PgValue {
             Self::Time(value) => value.hash(state),
             Self::TimeTz(value) => value.hash(state),
             Self::Interval(value) => value.hash(state),
+            Self::Float8(value) => value.hash(state),
         }
     }
 }
@@ -324,6 +345,7 @@ impl fmt::Display for PgValue {
             Self::Time(value) => write!(f, "{value}"),
             Self::TimeTz(value) => write!(f, "{value}"),
             Self::Interval(value) => write!(f, "{value}"),
+            Self::Float8(value) => write!(f, "{value}"),
         }
     }
 }

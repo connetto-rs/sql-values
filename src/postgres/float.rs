@@ -1,5 +1,5 @@
-//! C's `double` conversions and rounding as PostgreSQL's `timestamp.c` and `datetime.c` use them,
-//! with no `libm`.
+//! C's `double` conversions, rounding and square root as PostgreSQL's `float.c`, `timestamp.c`
+//! and `datetime.c` use them, with no `libm`.
 
 /// `rint` in the default rounding mode, ties to even.
 pub(crate) fn round_ties_even(value: f64) -> f64 {
@@ -55,4 +55,59 @@ pub(crate) fn truncate_to_i64(value: f64) -> i64 {
 pub(crate) fn int_to_f64(value: i64) -> f64 {
     // Intended loss, as C rounds an `int64` beyond 2^53 to the nearest double.
     value as f64
+}
+
+/// `trunc`, dropping the fraction towards zero.
+pub(crate) fn trunc(value: f64) -> f64 {
+    let bits = value.to_bits();
+    let exponent = i32::try_from((bits >> 52) & 0x7ff).expect("an 11-bit exponent") - 1023;
+    match exponent {
+        ..=-1 => f64::from_bits(bits & 1 << 63),
+        0..=51 => f64::from_bits(bits & !((1 << (52 - exponent)) - 1)),
+        _ => value,
+    }
+}
+
+/// `floor`, the greatest integer not above the value.
+pub(crate) fn floor(value: f64) -> f64 {
+    let whole = trunc(value);
+    if whole > value { whole - 1.0 } else { whole }
+}
+
+/// `ceil`, the least integer not below the value.
+pub(crate) fn ceil(value: f64) -> f64 {
+    let whole = trunc(value);
+    if whole < value { whole + 1.0 } else { whole }
+}
+
+/// `sqrt`, correctly rounded as IEEE 754 requires, or `None` for a value below zero.
+pub(crate) fn sqrt(value: f64) -> Option<f64> {
+    if value < 0.0 {
+        return None;
+    }
+    if value == 0.0 || !value.is_finite() {
+        return Some(value);
+    }
+    let bits = value.to_bits();
+    let biased = i32::try_from(bits >> 52).expect("a positive double's exponent has 11 bits");
+    let fraction = bits & ((1 << 52) - 1);
+    // `value` is `significand * 2^power`.
+    let (significand, power) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | 1 << 52, biased - 1075)
+    };
+    // A radicand of 109 or 110 bits over an even power has a root of 55 bits, two more than a
+    // double keeps.
+    let length = i32::try_from(u64::BITS - significand.leading_zeros()).expect("at most 64");
+    let shift = 110 - length - (power - 110 + length).rem_euclid(2);
+    let radicand = u128::from(significand) << shift;
+    let root = radicand.isqrt();
+    // An inexact root sets its lowest bit, below the rounding bit, so the conversion rounds as
+    // it would the exact root.
+    let marked = root | u128::from(root * root != radicand);
+    let half_power = (power - shift) / 2;
+    let scale = f64::from_bits(u64::try_from(half_power + 1023).expect("a normal power") << 52);
+    // Intended loss, rounding the 55 bits to the 53 a double keeps.
+    Some((marked as f64) * scale)
 }

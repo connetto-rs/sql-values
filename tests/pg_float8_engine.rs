@@ -12,7 +12,7 @@ mod exit_slot;
 mod postgres;
 
 use answers::{Answer, compare, quoted};
-use sql_values::postgres::{Float8Error, PgFloat8};
+use sql_values::postgres::{Float8Error, IntegerType, PgFloat8, PgNumeric};
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
 
@@ -402,15 +402,7 @@ fn float8_prints_postgresql_regression_doubles_as_postgresql_does() {
 /// power of ten, where a midpoint is most often the shortest spelling.
 #[test]
 fn float8_prints_spread_doubles_as_postgresql_does() {
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let random = core::iter::from_fn(move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        Some(state)
-    })
-    .filter(|&bits| (bits >> 52) & 0x7ff != 0x7ff)
-    .take(4000);
+    let random = random_doubles().take(4000);
     let near_powers = (0..=22).flat_map(|exponent| {
         let power = 10_f64.powi(exponent);
         [power.to_bits() - 1, power.to_bits(), power.to_bits() + 1]
@@ -455,4 +447,247 @@ fn float8_orders_as_postgresql_does() {
         })
         .collect();
     compare(&mut conn, cases);
+}
+
+/// Finite doubles from a fixed xorshift sequence, every bit pattern but the infinities' and the
+/// `NaN`s' equally likely.
+fn random_doubles() -> impl Iterator<Item = u64> {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    core::iter::from_fn(move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        Some(state)
+    })
+    .filter(|&bits| (bits >> 52) & 0x7ff != 0x7ff)
+}
+
+const OPERANDS: &[&str] = &[
+    "0",
+    "-0",
+    "1",
+    "-1",
+    "2",
+    "0.1",
+    "0.2",
+    "0.5",
+    "-0.5",
+    "1.5",
+    "2.5",
+    "-2.5",
+    "3.5",
+    "-1.7",
+    "4503599627370495.5",
+    "-4503599627370497",
+    "1e300",
+    "-1e300",
+    "1e308",
+    "1.7976931348623157e308",
+    "-1.7976931348623157e308",
+    "1e-200",
+    "1e-308",
+    "2.2250738585072014e-308",
+    "4.9e-324",
+    "-4.9e-324",
+    "Infinity",
+    "-Infinity",
+    "NaN",
+];
+
+/// The double PostgreSQL reads from `text`.
+fn float8(text: &str) -> PgFloat8 {
+    PgFloat8::parse(text).unwrap_or_else(|error| panic!("{text:?}: {error}"))
+}
+
+/// The operands as text, then the spellings of the first `count` random doubles.
+fn operands_and_random(count: usize) -> Vec<String> {
+    OPERANDS
+        .iter()
+        .map(|&text| text.to_owned())
+        .chain(random_doubles().take(count).map(hex_spelling))
+        .collect()
+}
+
+type Operator = fn(PgFloat8, PgFloat8) -> Result<PgFloat8, Float8Error>;
+
+const OPERATORS: [(&str, Operator); 4] = [
+    ("+", PgFloat8::checked_add),
+    ("-", PgFloat8::checked_sub),
+    ("*", PgFloat8::checked_mul),
+    ("/", PgFloat8::checked_div),
+];
+
+#[test]
+fn float8_arithmetic_answers_as_postgresql_does() {
+    let random: Vec<String> = random_doubles().take(4000).map(hex_spelling).collect();
+    let operand_pairs = OPERANDS
+        .iter()
+        .flat_map(|&left| OPERANDS.iter().map(move |&right| (left, right)));
+    let (random_pairs, _) = random.as_chunks::<2>();
+    let random_pairs = random_pairs
+        .iter()
+        .map(|[left, right]| (left.as_str(), right.as_str()));
+    let cases = operand_pairs
+        .chain(random_pairs)
+        .flat_map(|(left, right)| {
+            OPERATORS.map(|(symbol, operator)| {
+                let query = format!(
+                    "SELECT ({}::float8 {symbol} {}::float8)::text",
+                    quoted(left),
+                    quoted(right),
+                );
+                (query, Answer::of(operator(float8(left), float8(right))))
+            })
+        })
+        .collect();
+    let mut conn = answers::connect(&PG18, PG18_TAG);
+    compare(&mut conn, cases);
+}
+
+type Function = fn(PgFloat8) -> Result<PgFloat8, Float8Error>;
+
+const FUNCTIONS: [(&str, Function); 8] = [
+    ("-", |value| Ok(-value)),
+    ("abs", |value| Ok(value.abs())),
+    ("round", |value| Ok(value.round())),
+    ("ceil", |value| Ok(value.ceil())),
+    ("floor", |value| Ok(value.floor())),
+    ("trunc", |value| Ok(value.trunc())),
+    ("sign", |value| Ok(value.sign())),
+    ("sqrt", PgFloat8::checked_sqrt),
+];
+
+#[test]
+fn float8_functions_answer_as_postgresql_does() {
+    let cases = operands_and_random(4000)
+        .iter()
+        .flat_map(|operand| {
+            FUNCTIONS.map(|(name, function)| {
+                let query = format!("SELECT ({name}({}::float8))::text", quoted(operand));
+                (query, Answer::of(function(float8(operand))))
+            })
+        })
+        .collect();
+    let mut conn = answers::connect(&PG18, PG18_TAG);
+    compare(&mut conn, cases);
+}
+
+#[test]
+fn float8_sqrt_is_correctly_rounded() {
+    let subnormals = (0..2000).map(|step| step * 2_251_799_813_685);
+    for bits in random_doubles().take(1_000_000).chain(subnormals) {
+        let value = f64::from_bits(bits).abs();
+        let root = PgFloat8::from(value).checked_sqrt().unwrap().value();
+        assert_eq!(root.to_bits(), value.sqrt().to_bits(), "sqrt({value:e})");
+    }
+}
+
+const CONVERTED: &[&str] = &[
+    "0.1234567890123456789",
+    "1.5e-7",
+    "0.00001",
+    "1e15",
+    "1e16",
+    "123456789012345678",
+    "1000000000000005",
+    "1000000000000015",
+    "0.1000000000000005",
+    "32766.5",
+    "32767.5",
+    "-32768.5",
+    "-32769",
+    "2147483646.5",
+    "2147483647.5",
+    "-2147483648.5",
+    "-2147483649",
+    "9223372036854774784",
+    "9223372036854775807",
+    "-9223372036854775808",
+    "-9223372036854777856",
+];
+
+#[test]
+fn float8_converts_to_numeric_and_integers_as_postgresql_does() {
+    let integers = [
+        ("smallint", IntegerType::Smallint),
+        ("integer", IntegerType::Integer),
+        ("bigint", IntegerType::Bigint),
+    ];
+    let mut operands = operands_and_random(4000);
+    operands.extend(CONVERTED.iter().map(|&text| text.to_owned()));
+    let cases = operands
+        .iter()
+        .flat_map(|operand| {
+            let value = float8(operand);
+            let numeric = (
+                format!("SELECT ({}::float8::numeric)::text", quoted(operand)),
+                Answer::Value(value.to_numeric().to_string()),
+            );
+            let integers = integers.map(|(type_name, integer)| {
+                let query = format!("SELECT ({}::float8::{type_name})::text", quoted(operand));
+                (query, Answer::of(value.to_integer(integer)))
+            });
+            core::iter::once(numeric).chain(integers)
+        })
+        .collect();
+    let mut conn = answers::connect(&PG18, PG18_TAG);
+    compare(&mut conn, cases);
+}
+
+const NUMERICS: &[&str] = &[
+    "0",
+    "-0.000",
+    "0.1",
+    "0.1000000000000000055511151231257827",
+    "0.30000000000000004",
+    "2.5",
+    "-1.75",
+    "123456789012345678901234567890",
+    "9007199254740993",
+    "1.7976931348623157e308",
+    "1.7976931348623158e308",
+    "1.7976931348623159e308",
+    "1e400",
+    "-1e400",
+    "4.9e-324",
+    "2.4703282292062328e-324",
+    "2e-324",
+    "1e-400",
+    "-1e-400",
+    "NaN",
+    "Infinity",
+    "-Infinity",
+];
+
+const BIGINTS: &[i64] = &[
+    0,
+    -1,
+    9_007_199_254_740_992,
+    9_007_199_254_740_993,
+    9_007_199_254_740_995,
+    -9_007_199_254_740_993,
+    i64::MAX,
+    i64::MIN,
+    i64::MIN + 1,
+];
+
+#[test]
+fn float8_converts_from_numeric_and_bigint_as_postgresql_does() {
+    let numerics = NUMERICS.iter().map(|&text| {
+        let numeric = PgNumeric::parse(text).unwrap();
+        let query = format!("SELECT ({}::numeric::float8)::text", quoted(text));
+        (query, Answer::of(PgFloat8::from_numeric(&numeric)))
+    });
+    let random_bigints = random_doubles()
+        .take(1000)
+        .map(|bits| bits.cast_signed() >> (bits % 64));
+    let bigints = BIGINTS.iter().copied().chain(random_bigints).map(|value| {
+        let query = format!("SELECT (({value})::bigint::float8)::text");
+        (
+            query,
+            Answer::Value(PgFloat8::from_integer(value).to_string()),
+        )
+    });
+    let mut conn = answers::connect(&PG18, PG18_TAG);
+    compare(&mut conn, numerics.chain(bigints).collect());
 }
