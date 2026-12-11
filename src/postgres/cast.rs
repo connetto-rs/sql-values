@@ -860,26 +860,9 @@ pub(crate) fn trim_pg_space(bytes: &[u8]) -> &[u8] {
     &bytes[start..end.max(start)]
 }
 
-/// `boolin`, reading a case-insensitive prefix of `true`, `false`, `yes` or `no`, `on`, `of` or
-/// `off`, or `1` or `0`, between blanks.
+/// Reads `boolin`, reporting invalid boolean syntax.
 fn bool_in(text: &str) -> Result<bool, CastError> {
-    let word = trim_pg_space(text.as_bytes());
-    let abbreviates = |full: &[u8]| {
-        full.get(..word.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(word))
-    };
-    let value = match word {
-        [b't' | b'T', ..] if abbreviates(b"true") => true,
-        [b'f' | b'F', ..] if abbreviates(b"false") => false,
-        [b'y' | b'Y', ..] if abbreviates(b"yes") => true,
-        [b'n' | b'N', ..] if abbreviates(b"no") => false,
-        [b'o' | b'O', _, ..] if abbreviates(b"on") => true,
-        [b'o' | b'O', _, ..] if abbreviates(b"off") => false,
-        b"1" => true,
-        b"0" => false,
-        _ => return Err(CastError::InvalidInputSyntax(BuiltinType::Boolean)),
-    };
-    Ok(value)
+    super::parse_bool(text).ok_or(CastError::InvalidInputSyntax(BuiltinType::Boolean))
 }
 
 /// Why `pg_strtoint*` refuses text.
