@@ -2,6 +2,7 @@
 //! truncation.
 
 mod array;
+mod boolean;
 mod bpchar;
 mod builtin_type;
 mod bytea;
@@ -22,6 +23,7 @@ mod value;
 mod zone;
 
 pub use array::{ArrayDim, PgArray};
+pub use boolean::parse_bool;
 pub use bpchar::PgBpchar;
 pub use builtin_type::{BitLength, BuiltinType, TimePrecision, TypeCollation};
 pub use bytea::{ByteaError, PgBytea};
