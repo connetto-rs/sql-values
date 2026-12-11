@@ -9,6 +9,8 @@ use super::cast::trim_pg_space;
 /// assert_eq!(parse_bool("TrU"), Some(true));
 /// assert_eq!(parse_bool(" \tYeS\n\r\u{b}\u{c}"), Some(true));
 /// assert_eq!(parse_bool("Fa"), Some(false));
+/// assert_eq!(parse_bool("falsey"), None);
+/// assert_eq!(parse_bool("yesterday"), None);
 /// assert_eq!(parse_bool("n"), Some(false));
 /// assert_eq!(parse_bool("on"), Some(true));
 /// assert_eq!(parse_bool("of"), Some(false));
