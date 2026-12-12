@@ -26,6 +26,11 @@ diesel::define_sql_function! {
     fn format_type(type_oid: diesel::sql_types::Oid, modifier: diesel::sql_types::Nullable<diesel::sql_types::Integer>) -> diesel::sql_types::Text;
 }
 
+diesel::define_sql_function! {
+    #[sql_name = "pg_temp.hashes_equality"]
+    fn hashes_equality(type_oid: diesel::sql_types::Oid) -> diesel::sql_types::Nullable<diesel::sql_types::Bool>;
+}
+
 /// Fixed identities cover the catalog exactly and preserve both spelling modes.
 #[test]
 fn fixed_catalog_identities_and_spellings() {
@@ -61,6 +66,49 @@ fn fixed_catalog_identities_and_spellings() {
             BuiltinType::from_catalog_name(builtin.catalog_name()),
             Some(*builtin)
         );
+    }
+}
+
+/// Each fixed identity hashes its equality exactly when PostgreSQL plans
+/// `NOT IN (subquery)` over it as a hashed subplan.
+#[test]
+fn hashes_equality_matches_the_planner() {
+    use diesel::connection::SimpleConnection;
+
+    let mut connection = postgres::connect(&PG18, "18");
+    connection
+        .batch_execute(
+            r"CREATE FUNCTION pg_temp.hashes_equality(type_oid oid) RETURNS boolean LANGUAGE plpgsql AS $$
+            DECLARE
+                plan text := '';
+                line text;
+            BEGIN
+                IF (SELECT typtype FROM pg_type WHERE oid = type_oid) = 'p' THEN
+                    RETURN NULL;
+                END IF;
+                FOR line IN EXECUTE format(
+                    'EXPLAIN SELECT 1 FROM (SELECT NULL::%1$s AS c FROM generate_series(1, 2) OFFSET 0) s
+                     WHERE c NOT IN (SELECT NULL::%1$s FROM generate_series(1, 2))',
+                    type_oid::regtype
+                ) LOOP
+                    plan := plan || line;
+                END LOOP;
+                RETURN plan LIKE '%hashed SubPlan%';
+            EXCEPTION WHEN undefined_function OR ambiguous_function THEN
+                RETURN false;
+            END $$",
+        )
+        .unwrap();
+    let rows = pg_type::table
+        .filter(pg_type::typnamespace.eq(11_u32))
+        .filter(pg_type::oid.lt(10_000_u32))
+        .select((pg_type::oid, hashes_equality(pg_type::oid)))
+        .load::<(u32, Option<bool>)>(&mut connection)
+        .unwrap();
+    assert_eq!(rows.len(), BuiltinType::ALL.len());
+    for (oid, hashes) in rows {
+        let builtin = BuiltinType::from_oid(oid).unwrap();
+        assert_eq!(builtin.hashes_equality(), hashes, "{builtin}");
     }
 }
 

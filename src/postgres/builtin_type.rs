@@ -347,6 +347,97 @@ impl BuiltinType {
         }
     }
 
+    /// Whether PostgreSQL hashes the type's `=`, so an `IN (subquery)` over it
+    /// runs as a hashed subplan, or `None` for a pseudo-type. A type with no
+    /// `=` answers `false`.
+    ///
+    /// ```
+    /// use sql_values::postgres::BuiltinType;
+    ///
+    /// assert_eq!(BuiltinType::Integer.hashes_equality(), Some(true));
+    /// assert_eq!(BuiltinType::Money.hashes_equality(), Some(false));
+    /// assert_eq!(BuiltinType::MoneyArray.hashes_equality(), Some(false));
+    /// assert_eq!(BuiltinType::Anyelement.hashes_equality(), None);
+    /// ```
+    #[must_use]
+    pub const fn hashes_equality(self) -> Option<bool> {
+        match self {
+            Self::PgDdlCommand
+            | Self::TableAmHandler
+            | Self::IndexAmHandler
+            | Self::Unknown
+            | Self::Record
+            | Self::Cstring
+            | Self::Any
+            | Self::Anyarray
+            | Self::Void
+            | Self::Trigger
+            | Self::LanguageHandler
+            | Self::Internal
+            | Self::Anyelement
+            | Self::RecordArray
+            | Self::Anynonarray
+            | Self::FdwHandler
+            | Self::TsmHandler
+            | Self::Anyenum
+            | Self::Anyrange
+            | Self::EventTrigger
+            | Self::Anymultirange
+            | Self::Anycompatiblemultirange
+            | Self::Anycompatible
+            | Self::Anycompatiblearray
+            | Self::Anycompatiblenonarray
+            | Self::Anycompatiblerange => None,
+            Self::PgAttribute
+            | Self::PgAttributeArray
+            | Self::Json
+            | Self::JsonArray
+            | Self::Xml
+            | Self::XmlArray
+            | Self::Point
+            | Self::PointArray
+            | Self::Lseg
+            | Self::LsegArray
+            | Self::Path
+            | Self::PathArray
+            | Self::Box
+            | Self::BoxArray
+            | Self::Polygon
+            | Self::PolygonArray
+            | Self::Line
+            | Self::LineArray
+            | Self::Circle
+            | Self::CircleArray
+            | Self::Money
+            | Self::MoneyArray
+            | Self::CstringArray
+            | Self::Bit(_)
+            | Self::BitArray(_)
+            | Self::Varbit(_)
+            | Self::VarbitArray(_)
+            | Self::Refcursor
+            | Self::RefcursorArray
+            | Self::TxidSnapshot
+            | Self::TxidSnapshotArray
+            | Self::PgNdistinct
+            | Self::PgDependencies
+            | Self::Tsvector
+            | Self::TsvectorArray
+            | Self::Tsquery
+            | Self::TsqueryArray
+            | Self::Gtsvector
+            | Self::GtsvectorArray
+            | Self::Jsonpath
+            | Self::JsonpathArray
+            | Self::PgBrinBloomSummary
+            | Self::PgBrinMinmaxMultiSummary
+            | Self::PgMcvList
+            | Self::PgSnapshot
+            | Self::PgSnapshotArray => Some(false),
+            _ => Some(true),
+        }
+    }
+
     /// The type name used by its input function.
     pub(crate) const fn input_name(self) -> &'static str {
         match self {
