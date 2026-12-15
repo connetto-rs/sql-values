@@ -28,7 +28,7 @@ pub use bpchar::PgBpchar;
 pub use builtin_type::{BitLength, BuiltinType, TimePrecision, TypeCollation};
 pub use bytea::{ByteaError, PgBytea};
 pub use cast::{
-    CastError, CastValue, CharLength, Literal, cast_literal, cast_value, number_constant,
+    CastError, CastValue, CharLength, Literal, cast_literal, cast_text, cast_value, number_constant,
 };
 pub use const_expr::{ConstExpr, ConstExprContext, ShowType};
 pub use date_trunc::{DateTruncError, DateTruncField};
