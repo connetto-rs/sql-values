@@ -435,7 +435,7 @@ fn pg18_shifts_every_timestamptz_in_each_zone() {
                 ] {
                     let printed = match result {
                         Ok(shifted) => Answer::of(shifted.to_timestamp(&utc)),
-                        Err(error) => Answer::Error(error.to_string()),
+                        Err(error) => Answer::Error(error.to_string(), Some(error.sqlstate())),
                     };
                     cases.push((
                         format!(
@@ -513,7 +513,7 @@ fn pg18_sums_and_averages_every_group() {
             let answer = match got {
                 Ok(Some(value)) => Answer::Value(value.to_string()),
                 Ok(None) => Answer::Null,
-                Err(error) => Answer::Error(error.to_string()),
+                Err(error) => Answer::Error(error.to_string(), Some(error.sqlstate())),
             };
             cases.push((
                 format!("SELECT {aggregate}(x)::text FROM unnest({array}) AS x"),

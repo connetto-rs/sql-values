@@ -22,6 +22,7 @@ use sql_values::postgres::{
     ExtractError, ExtractField, InputContext, PgDate, PgTime, PgTimeTz, PgTimeZone, PgTimestamp,
     PgTimestampTz, parse_interval,
 };
+use sqlstate::pg;
 
 static PG18: postgres::Slot = exit_slot::ExitSlot::new();
 
@@ -377,10 +378,13 @@ fn pg18_reads_every_unit_spelling() {
         .map(|&spelling| {
             let expected = match ExtractField::parse(spelling) {
                 Some(field) => answer(Ok(at.date_part(field, &gmt))),
-                None => Answer::Error(format!(
-                    "unit \"{}\" not recognized for type timestamp with time zone",
-                    spelling.to_lowercase()
-                )),
+                None => Answer::Error(
+                    format!(
+                        "unit \"{}\" not recognized for type timestamp with time zone",
+                        spelling.to_lowercase()
+                    ),
+                    Some(pg::INVALID_PARAMETER_VALUE),
+                ),
             };
             (
                 format!(

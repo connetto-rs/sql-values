@@ -16,6 +16,7 @@ use sql_values::{
         parse_timestamp_tz,
     },
 };
+use sqlstate::SqlState;
 
 /// One container per test binary, removed when the binary exits; a plain
 /// `static` would keep it running forever, see `exit_slot`.
@@ -34,13 +35,39 @@ fn pg18_conn() -> PgConnection {
     conn
 }
 
+/// A refusal's message, without the quoted input PostgreSQL appends, and its SQLSTATE.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Refused {
+    message: String,
+    sqlstate: Option<SqlState>,
+}
+
+impl From<DateTimeError> for Refused {
+    fn from(error: DateTimeError) -> Self {
+        Self {
+            message: error.to_string(),
+            sqlstate: error.sqlstate(),
+        }
+    }
+}
+
+/// PostgreSQL's refusal with `message` and `sqlstate`.
+fn pg18_refused(message: &str, sqlstate: Option<SqlState>) -> Refused {
+    Refused {
+        message: message_stem(message),
+        sqlstate,
+    }
+}
+
 /// What `expression` prints through its type's output function on PostgreSQL 18.6, or the
-/// message it raises without the quoted input PostgreSQL appends.
-fn pg18_answer(conn: &mut PgConnection, expression: &str) -> Result<String, String> {
+/// refusal it raises.
+fn pg18_answer(conn: &mut PgConnection, expression: &str) -> Result<String, Refused> {
     // Raw SQL with the literal inline, so that it reaches the type's input function.
     match diesel::select(sql::<Text>(&format!("format('%s', {expression})"))).get_result(conn) {
         Ok(text) => Ok(text),
-        Err(DieselError::DatabaseError(_, info)) => Err(message_stem(info.message())),
+        Err(DieselError::DatabaseError(_, info)) => {
+            Err(pg18_refused(info.message(), info.sqlstate()))
+        }
         Err(other) => panic!("{expression}: {other}"),
     }
 }
@@ -50,7 +77,7 @@ fn pg18_answer(conn: &mut PgConnection, expression: &str) -> Result<String, Stri
 fn pg18_answer_at_now(
     conn: &mut PgConnection,
     expression: &str,
-) -> (Result<String, String>, Option<String>) {
+) -> (Result<String, Refused>, Option<String>) {
     // Raw SQL: the value and the transaction's start must come from one statement.
     let query = format!("format('%s|%s', {expression}, (now() AT TIME ZONE 'UTC'))");
     match diesel::select(sql::<Text>(&query)).get_result::<String>(conn) {
@@ -58,7 +85,9 @@ fn pg18_answer_at_now(
             let (value, now) = row.split_once('|').expect("two values");
             (Ok(value.to_owned()), Some(now.to_owned()))
         }
-        Err(DieselError::DatabaseError(_, info)) => (Err(message_stem(info.message())), None),
+        Err(DieselError::DatabaseError(_, info)) => {
+            (Err(pg18_refused(info.message(), info.sqlstate())), None)
+        }
         Err(other) => panic!("{expression}: {other}"),
     }
 }
@@ -80,17 +109,13 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// The crate's answer in PostgreSQL's words, its value printed or its error's message.
-fn worded<T: std::fmt::Display, E: std::fmt::Display>(
-    result: Result<T, E>,
-) -> Result<String, String> {
-    result
-        .map(|value| value.to_string())
-        .map_err(|error| error.to_string())
+/// The crate's answer in PostgreSQL's words, its value printed or its refusal.
+fn worded<T: std::fmt::Display>(result: Result<T, DateTimeError>) -> Result<String, Refused> {
+    result.map(|value| value.to_string()).map_err(Refused::from)
 }
 
 /// Every expression against the crate's answer for it, listing the disagreements.
-fn assert_answers(conn: &mut PgConnection, cases: Vec<(String, Result<String, String>)>) {
+fn assert_answers(conn: &mut PgConnection, cases: Vec<(String, Result<String, Refused>)>) {
     let mismatches: Vec<String> = cases
         .into_iter()
         .filter_map(|(expression, got)| {
@@ -640,16 +665,19 @@ fn pg18_reads_every_time_zone_setting() {
         .chain([too_long.as_str()])
         .filter_map(|setting| {
             // Raw SQL: `set_config` reports the GUC's refusal, and `SHOW` its canonical name.
-            let expected = diesel::select(sql::<Text>(&format!(
+            let expected = match diesel::select(sql::<Text>(&format!(
                 "set_config('TimeZone', {}, true) || '|' || current_setting('TimeZone')",
                 quoted(setting)
             )))
             .get_result::<String>(&mut conn)
-            .ok()
-            .and_then(|text| text.split_once('|').map(|(_, name)| name.to_owned()));
+            {
+                Ok(text) => Ok(text.split_once('|').expect("two values").1.to_owned()),
+                Err(DieselError::DatabaseError(_, info)) => Err(info.sqlstate()),
+                Err(other) => panic!("{setting:?}: {other}"),
+            };
             let got = PgTimeZone::parse(setting)
-                .ok()
-                .map(|zone| zone.name().to_owned());
+                .map(|zone| zone.name().to_owned())
+                .map_err(|error| Some(error.sqlstate()));
             (got != expected)
                 .then(|| format!("{setting:?}: crate {got:?}, PostgreSQL {expected:?}"))
         })
@@ -908,7 +936,7 @@ fn pg18_reads_every_date_time_literal_under_each_order() {
 #[cfg_attr(not(feature = "tzdb"), ignore = "reads IANA zone names")]
 fn pg18_refuses_only_the_literals_the_order_decides() {
     let mut conn = pg18_conn();
-    let mut answers: Vec<Vec<Result<String, String>>> = Vec::new();
+    let mut answers: Vec<Vec<Result<String, Refused>>> = Vec::new();
     for style in ["MDY", "DMY", "YMD"] {
         diesel::sql_query(format!("SET DateStyle = 'ISO, {style}'"))
             .execute(&mut conn)
@@ -931,7 +959,7 @@ fn pg18_refuses_only_the_literals_the_order_decides() {
         let expected = if alike {
             answers[0][index].clone()
         } else {
-            Err(DateTimeError::NeedsDateOrder.to_string())
+            Err(Refused::from(DateTimeError::NeedsDateOrder))
         };
         if got != expected {
             mismatches.push(format!("{text:?}: crate {got:?}, expected {expected:?}"));
@@ -1062,6 +1090,30 @@ fn pg18_reads_every_abbreviation_of_each_set() {
             }
         }
         assert_answers(&mut conn, cases);
+    }
+}
+
+/// A `timezone_abbreviations` file name with a digit and one naming no file, each refused with
+/// PostgreSQL's SQLSTATE.
+#[test]
+fn pg18_refuses_abbreviation_files_with_their_sqlstate() {
+    let mut conn = pg18_conn();
+    for name in ["Default1", "Nowhere"] {
+        let got = TimeZoneAbbreviations::load(name, TimeZoneAbbreviations::bundled_file)
+            .map(|_| ())
+            .map_err(|error| Some(error.sqlstate()));
+        // Raw SQL: `set_config` reports the GUC's refusal.
+        let expected = match diesel::select(sql::<Text>(&format!(
+            "set_config('timezone_abbreviations', {}, true)",
+            quoted(name)
+        )))
+        .get_result::<String>(&mut conn)
+        {
+            Ok(_) => Ok(()),
+            Err(DieselError::DatabaseError(_, info)) => Err(info.sqlstate()),
+            Err(other) => panic!("{name}: {other}"),
+        };
+        assert_eq!(got, expected, "{name}");
     }
 }
 

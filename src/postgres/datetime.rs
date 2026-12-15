@@ -11,6 +11,7 @@ mod to_char;
 pub(crate) mod tokens;
 
 use core::{cmp::Ordering, fmt};
+use sqlstate::{SqlState, pg};
 
 pub use arithmetic::DateArithmeticError;
 pub use decode::DateOrder;
@@ -72,9 +73,12 @@ pub enum DateTimeError {
     /// [`InputContext`].
     #[error("the literal needs a time zone to read as timestamp with time zone")]
     NeedsTimeZone,
-    /// A zone name, or an abbreviation whose set names a zone, that does not exist.
+    /// A zone name that does not exist.
     #[error("time zone not recognized")]
     TimeZoneNotRecognized,
+    /// An abbreviation whose set names a zone that does not exist.
+    #[error("time zone not recognized")]
+    AbbreviationTimeZoneNotRecognized,
     /// Text the type's input function cannot read.
     #[error("invalid input syntax for type {}", .0.input_name())]
     InvalidInputSyntax(BuiltinType),
@@ -86,6 +90,39 @@ pub enum DateTimeError {
     /// [`InputContext`].
     #[error("the literal needs the current time")]
     NeedsCurrentTime,
+}
+
+impl DateTimeError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error, or `None` for
+    /// [`DateTimeError::OutsideJiffRange`] and the errors naming session state the
+    /// [`InputContext`] lacks.
+    ///
+    /// ```
+    /// use sql_values::postgres::{DateTimeError, InputContext, PgDate};
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |text| PgDate::parse(text, InputContext::new()).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("x"), Some(pg::INVALID_DATETIME_FORMAT));
+    /// assert_eq!(sqlstate("2026-02-30"), Some(pg::DATETIME_FIELD_OVERFLOW));
+    /// assert_eq!(DateTimeError::NeedsCurrentTime.sqlstate(), None);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> Option<SqlState> {
+        Some(match self {
+            Self::FieldValueOutOfRange
+            | Self::DateOutOfRange
+            | Self::TimestampOutOfRange
+            | Self::TimestampCannotBeNaN => pg::DATETIME_FIELD_OVERFLOW,
+            Self::TimeZoneDisplacementOutOfRange => pg::INVALID_TIME_ZONE_DISPLACEMENT_VALUE,
+            Self::TimeZoneNotRecognized => pg::INVALID_PARAMETER_VALUE,
+            Self::AbbreviationTimeZoneNotRecognized => pg::CONFIG_FILE_ERROR,
+            Self::InvalidInputSyntax(pg_type) => pg_type.invalid_input_sqlstate(),
+            Self::OutsideJiffRange
+            | Self::NeedsTimeZone
+            | Self::NeedsDateOrder
+            | Self::NeedsCurrentTime => return None,
+        })
+    }
 }
 
 /// A PostgreSQL `date`, days from 2000-01-01, from 4714-11-24 BC to 5874897-12-31 and the two

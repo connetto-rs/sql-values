@@ -3,6 +3,7 @@
 
 use alloc::string::String;
 use core::fmt::Write;
+use sqlstate::{SqlState, pg};
 
 use super::{
     MONTHS_PER_YEAR, PgDate, PgTime, PgTimeZone, PgTimestamp, PgTimestampTz, USECS_PER_SEC, date2j,
@@ -25,6 +26,27 @@ pub enum TemporalFormatError {
     /// `timestamptz` range.
     #[error("date out of range for timestamp")]
     DateOutOfRangeForTimestamp,
+}
+
+impl TemporalFormatError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::parse_interval;
+    /// use sqlstate::pg;
+    ///
+    /// let error = parse_interval("1 day").unwrap().to_char("TZ").unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::INVALID_DATETIME_FORMAT);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidForInterval => pg::INVALID_DATETIME_FORMAT,
+            Self::TimeZoneFormatValueTooLong | Self::DateOutOfRangeForTimestamp => {
+                pg::DATETIME_FIELD_OVERFLOW
+            }
+        }
+    }
 }
 
 const MONTHS: [&str; 12] = [

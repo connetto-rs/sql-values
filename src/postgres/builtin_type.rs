@@ -2,6 +2,7 @@
 
 use super::{CharLength, IntervalTypmod, NumericTypmod};
 use core::fmt;
+use sqlstate::{SqlState, pg};
 
 /// A collation assigned to a built-in type by `pg_type.typcollation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -444,6 +445,20 @@ impl BuiltinType {
             Self::Timestamp(_) => "timestamp",
             Self::Time(_) => "time",
             other => other.diagnostic_name(),
+        }
+    }
+
+    /// The SQLSTATE of the type's input function refusing text it cannot read.
+    pub(crate) const fn invalid_input_sqlstate(self) -> SqlState {
+        match self {
+            // `DateTimeParseError` reports `DTERR_BAD_FORMAT` as an invalid datetime format.
+            Self::Date
+            | Self::Time(_)
+            | Self::TimeTz(_)
+            | Self::Timestamp(_)
+            | Self::TimestampTz(_)
+            | Self::Interval(_) => pg::INVALID_DATETIME_FORMAT,
+            _ => pg::INVALID_TEXT_REPRESENTATION,
         }
     }
 

@@ -10,9 +10,9 @@ mod exit_slot;
 #[path = "support/postgres.rs"]
 mod postgres;
 
-use core::{convert::Infallible, fmt::Display};
+use core::convert::Infallible;
 
-use answers::{Answer, compare, quoted};
+use answers::{Answer, Refusal, compare, quoted};
 use diesel::{
     PgConnection, RunQueryDsl, define_sql_function,
     sql_types::{Bool, Text},
@@ -251,7 +251,7 @@ fn connect_in(conn: &mut PgConnection, name: &str) -> PgTimeZone {
 }
 
 /// The crate's answer in PostgreSQL's words, SQL `NULL` for no text.
-fn answer<E: Display>(result: Result<Option<String>, E>) -> Answer {
+fn answer<E: Refusal>(result: Result<Option<String>, E>) -> Answer {
     result.transpose().map_or(Answer::Null, Answer::of)
 }
 

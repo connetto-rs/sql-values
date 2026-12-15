@@ -9,6 +9,7 @@ use core::{
     hash::{Hash, Hasher},
     ops::Neg,
 };
+use sqlstate::{SqlState, pg};
 
 use super::{
     cast::CastError,
@@ -53,6 +54,31 @@ pub enum Float8Error {
     /// The square root of a number below zero.
     #[error("cannot take square root of a negative number")]
     NegativeSquareRoot,
+}
+
+impl Float8Error {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgFloat8;
+    /// use sqlstate::pg;
+    ///
+    /// let root = PgFloat8::from(-1.0).checked_sqrt().unwrap_err();
+    /// assert_eq!(root.sqlstate(), pg::INVALID_ARGUMENT_FOR_POWER_FUNCTION);
+    /// let product = PgFloat8::from(1e308).checked_mul(PgFloat8::from(10.0)).unwrap_err();
+    /// assert_eq!(product.sqlstate(), pg::NUMERIC_VALUE_OUT_OF_RANGE);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
+            Self::OutOfRange(_) | Self::Overflow | Self::Underflow => {
+                pg::NUMERIC_VALUE_OUT_OF_RANGE
+            }
+            Self::DivisionByZero => pg::DIVISION_BY_ZERO,
+            Self::NegativeSquareRoot => pg::INVALID_ARGUMENT_FOR_POWER_FUNCTION,
+        }
+    }
 }
 
 /// A PostgreSQL `double precision`, equal, ordered and hashed as `float8_cmp_internal` compares

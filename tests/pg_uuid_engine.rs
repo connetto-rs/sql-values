@@ -63,7 +63,10 @@ const INPUTS: &[&str] = &[
 /// The crate's printed value for `input`, or its refusal with the input PostgreSQL quotes after
 /// the message.
 fn crate_answer(input: &str) -> Answer {
-    Answer::of(PgUuid::parse(input).map_err(|error| format!("{error}: \"{input}\"")))
+    match PgUuid::parse(input) {
+        Err(error) => Answer::Error(format!("{error}: \"{input}\""), Some(error.sqlstate())),
+        read => Answer::of(read),
+    }
 }
 
 #[test]

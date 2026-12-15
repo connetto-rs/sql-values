@@ -229,18 +229,8 @@ impl CastError {
     #[must_use]
     pub const fn sqlstate(&self) -> Option<SqlState> {
         Some(match self {
-            // `DateTimeParseError` reports `DTERR_BAD_FORMAT` as an invalid datetime format.
-            Self::InvalidInputSyntax(
-                BuiltinType::Date
-                | BuiltinType::Time(_)
-                | BuiltinType::TimeTz(_)
-                | BuiltinType::Timestamp(_)
-                | BuiltinType::TimestampTz(_)
-                | BuiltinType::Interval(_),
-            ) => pg::INVALID_DATETIME_FORMAT,
-            Self::InvalidInputSyntax(_) | Self::MalformedArrayLiteral => {
-                pg::INVALID_TEXT_REPRESENTATION
-            }
+            Self::InvalidInputSyntax(pg_type) => pg_type.invalid_input_sqlstate(),
+            Self::MalformedArrayLiteral => pg::INVALID_TEXT_REPRESENTATION,
             Self::ValueOutOfRange(_)
             | Self::OutOfRange(_)
             | Self::NumericFieldOverflow
@@ -1081,7 +1071,8 @@ fn datetime_error(error: DateTimeError) -> CastError {
         | DateTimeError::NeedsTimeZone
         | DateTimeError::NeedsDateOrder
         | DateTimeError::NeedsCurrentTime
-        | DateTimeError::TimeZoneNotRecognized => CastError::Unsupported,
+        | DateTimeError::TimeZoneNotRecognized
+        | DateTimeError::AbbreviationTimeZoneNotRecognized => CastError::Unsupported,
     }
 }
 

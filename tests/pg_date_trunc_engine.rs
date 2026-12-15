@@ -187,7 +187,10 @@ fn refusal(error: DateTruncError, unit: &str, type_name: &str) -> Answer {
         DateTruncError::UnitNotSupported => "supported",
     };
     let unit = unit.to_ascii_lowercase();
-    Answer::Error(format!("unit \"{unit}\" not {verb} for type {type_name}"))
+    Answer::Error(
+        format!("unit \"{unit}\" not {verb} for type {type_name}"),
+        Some(error.sqlstate()),
+    )
 }
 
 /// The crate's answer for `date_trunc(unit, …)` of a type named `type_name`, the value

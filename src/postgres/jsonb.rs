@@ -99,7 +99,20 @@ pub enum JsonbError {
 }
 
 impl JsonbError {
-    pub(crate) const fn sqlstate(&self) -> SqlState {
+    /// The SQLSTATE PostgreSQL 18 reports with this error, `numeric_in`'s for a number it
+    /// refuses.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgJsonb;
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |text| PgJsonb::parse(text).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("nul"), pg::INVALID_TEXT_REPRESENTATION);
+    /// assert_eq!(sqlstate(r#""\u0000""#), pg::UNTRANSLATABLE_CHARACTER);
+    /// assert_eq!(sqlstate("1e1000000"), pg::NUMERIC_VALUE_OUT_OF_RANGE);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
         match self {
             Self::CodePointZero => pg::UNTRANSLATABLE_CHARACTER,
             Self::Numeric(error) => error.sqlstate(),

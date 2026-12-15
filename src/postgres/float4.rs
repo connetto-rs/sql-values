@@ -8,6 +8,7 @@ use core::{
     fmt,
     hash::{Hash, Hasher},
 };
+use sqlstate::{SqlState, pg};
 
 use super::{
     cast::CastError,
@@ -46,6 +47,28 @@ pub enum Float4Error {
     /// A nonzero `double precision` that rounds to zero.
     #[error("value out of range: underflow")]
     Underflow,
+}
+
+impl Float4Error {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::{PgFloat4, PgFloat8};
+    /// use sqlstate::pg;
+    ///
+    /// assert_eq!(PgFloat4::parse("1.5x").unwrap_err().sqlstate(), pg::INVALID_TEXT_REPRESENTATION);
+    /// let error = PgFloat4::from_float8(PgFloat8::from(1e39)).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::NUMERIC_VALUE_OUT_OF_RANGE);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
+            Self::OutOfRange(_) | Self::Overflow | Self::Underflow => {
+                pg::NUMERIC_VALUE_OUT_OF_RANGE
+            }
+        }
+    }
 }
 
 /// A PostgreSQL `real`, equal, ordered and hashed as `float4_cmp_internal` compares it, with
