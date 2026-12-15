@@ -15,7 +15,7 @@ use crate::postgres::datetime::tokens::{
     strtoll,
 };
 use crate::postgres::float::{
-    fits_in_i32, fits_in_i64, int_to_f64, round_ties_even, truncate_to_i32, truncate_to_i64,
+    Binary, fits_in_i32, fits_in_i64, int_to_f64, round_ties_even, truncate_to_i32, truncate_to_i64,
 };
 
 const MONTHS_PER_YEAR: i32 = 12;
@@ -823,6 +823,12 @@ pub(super) fn adjust_interval_for_typmod(
 /// `strtod` past a first byte that is not `+`, answering the value, where it ends, and whether C
 /// reports `ERANGE`.
 pub(crate) fn strtod(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
+    strto::<f64>(text, start)
+}
+
+/// `strtod` or `strtof` by `F` past a first byte that is not `+`, answering the value as a
+/// double on the grid of `F`, where it ends, and whether C reports `ERANGE`.
+pub(crate) fn strto<F: Binary>(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
     let byte = |index: usize| text.get(index).copied().unwrap_or(0);
     let negative = byte(start) == b'-';
     let mut at = if negative { start + 1 } else { start };
@@ -855,7 +861,7 @@ pub(crate) fn strtod(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
     }
     if byte(at) == b'0'
         && matches!(byte(at + 1), b'x' | b'X')
-        && let Some((magnitude, end, out_of_range)) = strtod_hex(text, at + 2)
+        && let Some((magnitude, end, out_of_range)) = strtod_hex::<F>(text, at + 2)
     {
         return Some((signed(magnitude), end, out_of_range));
     }
@@ -889,27 +895,24 @@ pub(crate) fn strtod(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
         }
     }
     let literal = core::str::from_utf8(&text[digits_start..at]).ok()?;
-    let magnitude: f64 = literal.parse().ok()?;
+    let magnitude: F = literal.parse().ok()?;
     let nonzero = text[digits_start..at]
         .iter()
         .take_while(|byte| !matches!(byte, b'e' | b'E'))
         .any(|byte| matches!(byte, b'1'..=b'9'));
-    Some((
-        signed(magnitude),
-        at,
-        out_of_double_range(magnitude, nonzero),
-    ))
+    let magnitude = magnitude.widen();
+    Some((signed(magnitude), at, out_of_range::<F>(magnitude, nonzero)))
 }
 
-/// Whether glibc's `strtod` reports `ERANGE`, on overflow or on a nonzero input below the normal
-/// range.
-fn out_of_double_range(magnitude: f64, nonzero: bool) -> bool {
-    magnitude.is_infinite() || (nonzero && magnitude < f64::MIN_POSITIVE)
+/// Whether glibc's `strtod` or `strtof` reports `ERANGE` for `magnitude` on the grid of `F`, on
+/// overflow or on a nonzero input below the normal range.
+fn out_of_range<F: Binary>(magnitude: f64, nonzero: bool) -> bool {
+    magnitude.is_infinite() || (nonzero && magnitude < F::MIN_POSITIVE)
 }
 
-/// The hexadecimal form of `strtod`, after its `0x`. `None` when no hex digit
+/// The hexadecimal form of `strtod` or `strtof`, after its `0x`. `None` when no hex digit
 /// follows, in which case C reads only the leading `0`.
-fn strtod_hex(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
+fn strtod_hex<F: Binary>(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
     let byte = |index: usize| text.get(index).copied().unwrap_or(0);
     let mut at = start;
     // The leading 64 significant bits, the binary exponent to apply to them,
@@ -956,24 +959,27 @@ fn strtod_hex(text: &[u8], start: usize) -> Option<(f64, usize, bool)> {
     if mantissa == 0 {
         return Some((0.0, at, false));
     }
-    let magnitude = hex_to_f64(mantissa, exponent, sticky);
-    Some((magnitude, at, out_of_double_range(magnitude, true)))
+    let magnitude = hex_to_binary::<F>(mantissa, exponent, sticky);
+    Some((magnitude, at, out_of_range::<F>(magnitude, true)))
 }
 
-/// `mantissa * 2^exponent`, rounded to a double the way `strtod` rounds:
+/// `mantissa * 2^exponent`, rounded to the grid of `F` the way `strtod` or `strtof` rounds:
 /// to nearest, ties to even, with `sticky` standing for bits below the
 /// mantissa. The rounding happens once, at the precision the result's own
 /// exponent leaves, so a subnormal is never rounded twice.
-fn hex_to_f64(mantissa: u64, exponent: i64, sticky: bool) -> f64 {
+fn hex_to_binary<F: Binary>(mantissa: u64, exponent: i64, sticky: bool) -> f64 {
     let width = i64::from(64 - mantissa.leading_zeros());
     // A `p` exponent near the end of `i64` saturates, since any such scale overflows or
-    // underflows a double alike.
+    // underflows alike.
     let top = exponent.saturating_add(width - 1);
-    // The bits a double keeps at this magnitude, fewer below 2^-1022, none below 2^-1075.
-    let precision = if top >= -1022 {
-        53
+    let full = i64::from(F::FRACTION_BITS) + 1;
+    let lowest = i64::from(F::lowest_power());
+    // The bits `F` keeps at this magnitude, fewer below the normal range, none below half the
+    // lowest subnormal.
+    let precision = if top >= lowest + full - 1 {
+        full
     } else {
-        top.saturating_add(1075)
+        top.saturating_add(1 - lowest)
     };
     let excess = width.saturating_sub(precision);
     let (significand, scale) = if excess > 0 {
@@ -993,12 +999,17 @@ fn hex_to_f64(mantissa: u64, exponent: i64, sticky: bool) -> f64 {
     } else {
         (mantissa, exponent)
     };
+    if significand != 0
+        && scale.saturating_add(i64::from(significand.ilog2())) >= 1 << (F::EXPONENT_BITS - 1)
+    {
+        return f64::INFINITY;
+    }
     debug_assert!(
-        significand <= 1 << 53,
-        "the significand was rounded to 53 bits"
+        significand <= 1 << full,
+        "the significand was rounded to the bits F keeps"
     );
     // Lossless, since a significand of at most 2^53 is a double, and every halving or doubling
-    // below stays on the grid of doubles the rounding above aimed at.
+    // below stays on the grid the rounding above aimed at.
     let mut value = significand as f64;
     let mut remaining = scale;
     while remaining > 0 {

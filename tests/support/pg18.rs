@@ -140,6 +140,7 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
         BuiltinType::Jsonb,
         BuiltinType::Uuid,
         BuiltinType::Interval(sql_values::postgres::IntervalTypmod::UNMODIFIED),
+        BuiltinType::Real,
         BuiltinType::DoublePrecision,
     ];
     let mut errors = vec![
@@ -159,6 +160,8 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
         CastError::IntervalFieldValueOutOfRange,
         CastError::IntervalOutOfRange,
         CastError::CannotConvertInfiniteIntervalToTime,
+        CastError::FloatOverflow,
+        CastError::FloatUnderflow,
         CastError::Jsonb(JsonbError::Numeric(NumericError::DivisionByZero)),
     ];
     let kinds = [

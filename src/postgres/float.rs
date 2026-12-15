@@ -1,6 +1,75 @@
 //! C's `double` conversions, rounding and square root as PostgreSQL's `float.c`, `timestamp.c`
 //! and `datetime.c` use them, with no `libm`.
 
+use core::{fmt::LowerExp, str::FromStr};
+
+/// C's `double` or `float`.
+pub(crate) trait Binary: Copy + LowerExp + FromStr {
+    const FRACTION_BITS: u32;
+    const EXPONENT_BITS: u32;
+    /// The significant digits that tell every two values apart.
+    const DIGITS: u32;
+    /// `DBL_DIG` or `FLT_DIG`.
+    const DIG: u32;
+    const MIN_POSITIVE: f64;
+
+    fn to_bits(self) -> u64;
+
+    /// The value as a `double`, which holds every `float` exactly.
+    fn widen(self) -> f64;
+
+    #[must_use]
+    fn abs(self) -> Self;
+
+    /// The power of two of the lowest bit of a subnormal.
+    fn lowest_power() -> i32 {
+        let bias = (1 << (Self::EXPONENT_BITS - 1)) - 1;
+        let fraction_bits = i32::try_from(Self::FRACTION_BITS).expect("fewer than 64 bits");
+        1 - bias - fraction_bits
+    }
+}
+
+impl Binary for f64 {
+    const FRACTION_BITS: u32 = 52;
+    const EXPONENT_BITS: u32 = 11;
+    const DIGITS: u32 = 17;
+    const DIG: u32 = 15;
+    const MIN_POSITIVE: f64 = f64::MIN_POSITIVE;
+
+    fn to_bits(self) -> u64 {
+        self.to_bits()
+    }
+
+    fn widen(self) -> f64 {
+        self
+    }
+
+    fn abs(self) -> Self {
+        self.abs()
+    }
+}
+
+impl Binary for f32 {
+    const FRACTION_BITS: u32 = 23;
+    const EXPONENT_BITS: u32 = 8;
+    const DIGITS: u32 = 9;
+    const DIG: u32 = 6;
+    // Lossless, as a double holds every float, and `f64::from` is not const.
+    const MIN_POSITIVE: f64 = f32::MIN_POSITIVE as f64;
+
+    fn to_bits(self) -> u64 {
+        self.to_bits().into()
+    }
+
+    fn widen(self) -> f64 {
+        self.into()
+    }
+
+    fn abs(self) -> Self {
+        self.abs()
+    }
+}
+
 /// `rint` in the default rounding mode, ties to even.
 pub(crate) fn round_ties_even(value: f64) -> f64 {
     const TWO_POW_52: f64 = 4_503_599_627_370_496.0;
@@ -55,6 +124,18 @@ pub(crate) fn truncate_to_i64(value: f64) -> i64 {
 pub(crate) fn int_to_f64(value: i64) -> f64 {
     // Intended loss, as C rounds an `int64` beyond 2^53 to the nearest double.
     value as f64
+}
+
+/// C's conversion of an integer operand to `float`, rounded once.
+pub(crate) fn int_to_f32(value: i64) -> f32 {
+    // Intended loss, as C rounds an `int64` beyond 2^24 to the nearest float.
+    value as f32
+}
+
+/// C's `(float)` conversion of a `double`, infinite beyond the finite floats.
+pub(crate) fn narrow_to_f32(value: f64) -> f32 {
+    // Intended loss, as C rounds a double to the nearest float.
+    value as f32
 }
 
 /// `trunc`, dropping the fraction towards zero.

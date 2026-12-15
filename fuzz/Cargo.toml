@@ -65,6 +65,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fuzz_float4"
+path = "fuzz_targets/fuzz_float4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "fuzz_pg_bytea_hex"
 path = "fuzz_targets/fuzz_pg_bytea_hex.rs"
 test = false

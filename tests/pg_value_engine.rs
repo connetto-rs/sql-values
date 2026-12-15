@@ -23,8 +23,8 @@ use diesel::{
 
 define_sql_function!(fn set_config(setting: Text, value: Text, is_local: Bool) -> Text);
 use sql_values::postgres::{
-    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgBytea, PgFloat8, PgTime, PgTimeTz,
-    PgTimestampTz, PgValue, PgValueRef, parse_interval,
+    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgBytea, PgFloat4, PgFloat8, PgTime,
+    PgTimeTz, PgTimestampTz, PgValue, PgValueRef, parse_interval,
 };
 
 /// Each added type converts, prints and compares as its PostgreSQL operators do.
@@ -100,6 +100,24 @@ fn pg18_value_constants() {
                 "-NaN",
             ],
         ),
+        (
+            "float4",
+            vec![
+                "-Infinity",
+                "-3.4028235e38",
+                "-0.1",
+                "-1.4e-45",
+                "-0",
+                "0",
+                "1.4e-45",
+                "0.1",
+                "3.1415927",
+                "1e6",
+                "Infinity",
+                "NaN",
+                "-NaN",
+            ],
+        ),
     ];
     let hasher = RandomState::new();
     for (type_name, literals) in groups {
@@ -114,6 +132,7 @@ fn pg18_value_constants() {
                     "time" => CastValue::Time(PgTime::parse(literal, context).unwrap()),
                     "timetz" => CastValue::TimeTz(PgTimeTz::parse(literal, context).unwrap()),
                     "interval" => CastValue::Interval(parse_interval(literal).unwrap()),
+                    "float4" => CastValue::Float4(PgFloat4::parse(literal).unwrap()),
                     "float8" => CastValue::Float8(PgFloat8::parse(literal).unwrap()),
                     _ => unreachable!(),
                 };
@@ -236,6 +255,13 @@ fn pg18_setting_dependent_output() {
             "0",
             "'0.30000000000000004'::float8",
             CastValue::Float8(PgFloat8::parse("0.30000000000000004").unwrap()),
+        ),
+        (
+            "extra_float_digits",
+            "1",
+            "0",
+            "'3.1415927'::float4",
+            CastValue::Float4(PgFloat4::parse("3.1415927").unwrap()),
         ),
         (
             "IntervalStyle",
