@@ -115,7 +115,7 @@ const INPUTS: &[&str] = &[
 fn crate_answer(input: &str) -> Answer {
     let read = PgFloat4::parse(input);
     if let Err(error @ Float4Error::InvalidInputSyntax) = &read {
-        return Answer::Error(format!("{error}: \"{input}\""));
+        return Answer::Error(format!("{error}: \"{input}\""), Some(error.sqlstate()));
     }
     Answer::of(read)
 }

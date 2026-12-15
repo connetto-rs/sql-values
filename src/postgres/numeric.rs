@@ -40,7 +40,18 @@ pub enum NumericError {
 }
 
 impl NumericError {
-    pub(crate) const fn sqlstate(&self) -> SqlState {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgNumeric;
+    /// use sqlstate::pg;
+    ///
+    /// let error = PgNumeric::from(1).checked_div(&PgNumeric::from(0)).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::DIVISION_BY_ZERO);
+    /// assert_eq!(PgNumeric::parse("1.5x").unwrap_err().sqlstate(), pg::INVALID_TEXT_REPRESENTATION);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
         match self {
             Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
             Self::FormatOverflow => pg::NUMERIC_VALUE_OUT_OF_RANGE,

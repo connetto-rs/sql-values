@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use sqlstate::{SqlState, pg};
+
 /// Why `uuid_in` refuses a text, one variant per message it raises.
 ///
 /// ```
@@ -17,6 +19,24 @@ pub enum UuidError {
     /// but the last, optionally between `{` and `}`, and with nothing around them.
     #[error("invalid input syntax for type uuid")]
     InvalidInputSyntax,
+}
+
+impl UuidError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgUuid;
+    /// use sqlstate::pg;
+    ///
+    /// let error = PgUuid::parse("a0eebc99").unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::INVALID_TEXT_REPRESENTATION);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
+        }
+    }
 }
 
 /// A PostgreSQL `uuid`, ordered as `uuid_cmp` orders it, byte by byte, and printed as `uuid_out`

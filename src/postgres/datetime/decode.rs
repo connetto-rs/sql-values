@@ -45,8 +45,10 @@ pub(crate) enum Dterr {
     FieldOverflow,
     /// `DTERR_TZDISP_OVERFLOW`.
     TzDispOverflow,
-    /// `DTERR_BAD_TIMEZONE` or `DTERR_BAD_ZONE_ABBREV`.
+    /// `DTERR_BAD_TIMEZONE`.
     BadTimezone,
+    /// `DTERR_BAD_ZONE_ABBREV`.
+    BadZoneAbbrev,
     /// An answer the readers give besides PostgreSQL's codes.
     Other(DateTimeError),
 }
@@ -65,6 +67,7 @@ impl Dterr {
             Self::FieldOverflow => DateTimeError::FieldValueOutOfRange,
             Self::TzDispOverflow => DateTimeError::TimeZoneDisplacementOutOfRange,
             Self::BadTimezone => DateTimeError::TimeZoneNotRecognized,
+            Self::BadZoneAbbrev => DateTimeError::AbbreviationTimeZoneNotRecognized,
             Self::Other(error) => error,
         }
     }
@@ -186,7 +189,7 @@ pub(crate) fn decode_word<'a>(
             });
         }
         Some(Meaning::Zone(name)) => {
-            let zone = PgTimeZone::load(name).ok_or(Dterr::BadTimezone)?;
+            let zone = PgTimeZone::load(name).ok_or(Dterr::BadZoneAbbrev)?;
             return Ok(WordType::Dynamic {
                 zone: Cow::Owned(zone),
                 upper,

@@ -86,9 +86,10 @@ fn sweep() -> Vec<f64> {
 /// The crate's answer in PostgreSQL's words, whose range refusal quotes the seconds as `%g`.
 fn crate_answer(seconds: f64) -> Answer {
     match PgTimestampTz::from_unix_seconds(seconds) {
-        Err(error @ DateTimeError::TimestampOutOfRange) => {
-            Answer::Error(format!("{error}: \"{}\"", printf_g(seconds)))
-        }
+        Err(error @ DateTimeError::TimestampOutOfRange) => Answer::Error(
+            format!("{error}: \"{}\"", printf_g(seconds)),
+            error.sqlstate(),
+        ),
         result => Answer::of(result),
     }
 }

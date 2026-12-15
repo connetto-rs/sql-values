@@ -2,6 +2,7 @@
 //! `timestamptz` and `interval`, a field as `numeric` and as `double precision`.
 
 use core::fmt;
+use sqlstate::{SqlState, pg};
 
 use super::{
     BuiltinType, PgDate, PgFloat8, PgInterval, PgNumeric, PgTime, PgTimeTz, PgTimeZone,
@@ -322,6 +323,27 @@ impl Part for PgFloat8 {
 impl ExtractError {
     const fn unsupported(field: ExtractField, input_type: BuiltinType) -> Self {
         Self::UnsupportedField { field, input_type }
+    }
+
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::{ExtractField, PgDate};
+    /// use sqlstate::pg;
+    ///
+    /// let date = PgDate::from_ymd(2006, 1, 1).unwrap();
+    /// let error = date.extract(ExtractField::Hour).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::FEATURE_NOT_SUPPORTED);
+    /// let late = PgDate::from_ymd(294_277, 1, 1).unwrap();
+    /// let error = late.date_part(ExtractField::Year).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::DATETIME_FIELD_OVERFLOW);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::UnsupportedField { .. } => pg::FEATURE_NOT_SUPPORTED,
+            Self::DateOutOfRangeForTimestamp => pg::DATETIME_FIELD_OVERFLOW,
+        }
     }
 }
 

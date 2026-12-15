@@ -1,6 +1,8 @@
 //! PostgreSQL 18's `date_trunc`, `timestamp_trunc`, `timestamptz_trunc_internal` and
 //! `interval_trunc`, with the unit `DecodeUnits` reads from text.
 
+use sqlstate::{SqlState, pg};
+
 use super::datetime::{
     POSTGRES_EPOCH_JDATE, USECS_PER_DAY, USECS_PER_HOUR, USECS_PER_MINUTE, USECS_PER_SEC, date2j,
     is_valid_julian, j2date, local_offset, timestamp2tm, tm2timestamp,
@@ -56,6 +58,26 @@ pub enum DateTruncError {
     /// [`DateTruncField::Week`] for an interval.
     #[error("unit not supported")]
     UnitNotSupported,
+}
+
+impl DateTruncError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::DateTruncField;
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |unit| DateTruncField::parse(unit).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("epoch"), pg::INVALID_PARAMETER_VALUE);
+    /// assert_eq!(sqlstate("timezone"), pg::FEATURE_NOT_SUPPORTED);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::UnitNotRecognized => pg::INVALID_PARAMETER_VALUE,
+            Self::UnitNotSupported => pg::FEATURE_NOT_SUPPORTED,
+        }
+    }
 }
 
 impl DateTruncField {

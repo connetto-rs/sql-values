@@ -9,6 +9,7 @@ use core::{
     fmt,
     hash::{Hash, Hasher},
 };
+use sqlstate::{SqlState, pg};
 
 pub use arithmetic::{IntervalSum, ShiftError};
 use decode::{
@@ -144,6 +145,31 @@ pub enum IntervalError {
     /// An interval divided by zero.
     #[error("division by zero")]
     DivisionByZero,
+}
+
+impl IntervalError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::parse_interval;
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |text| parse_interval(text).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("x"), pg::INVALID_DATETIME_FORMAT);
+    /// assert_eq!(sqlstate("2147483648 days"), pg::INTERVAL_FIELD_OVERFLOW);
+    /// assert_eq!(sqlstate("178956971 years"), pg::DATETIME_FIELD_OVERFLOW);
+    /// let day = parse_interval("1 day").unwrap();
+    /// assert_eq!(day.checked_div(0.0).unwrap_err().sqlstate(), pg::DIVISION_BY_ZERO);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidSyntax => pg::INVALID_DATETIME_FORMAT,
+            Self::FieldValueOutOfRange => pg::INTERVAL_FIELD_OVERFLOW,
+            Self::OutOfRange => pg::DATETIME_FIELD_OVERFLOW,
+            Self::DivisionByZero => pg::DIVISION_BY_ZERO,
+        }
+    }
 }
 
 impl PartialEq for PgInterval {

@@ -106,17 +106,26 @@ fn pg_interval_text(
     type_name: &str,
 ) -> Result<String, IntervalError> {
     // Raw SQL, since `pg_input_error_info` has no DSL form.
-    let message: Option<String> = diesel::select(
-        sql::<Nullable<Text>>("(pg_input_error_info(")
-            .bind::<Text, _>(literal)
-            .sql(", ")
-            .bind::<Text, _>(type_name)
-            .sql(")).message"),
+    let refusal: Option<String> = diesel::select(
+        sql::<Nullable<Text>>(
+            "(SELECT e.sql_error_code || ' ' || e.message FROM pg_input_error_info(",
+        )
+        .bind::<Text, _>(literal)
+        .sql(", ")
+        .bind::<Text, _>(type_name)
+        .sql(") AS e)"),
     )
     .get_result(conn)
     .unwrap_or_else(|e| panic!("pg_input_error_info({literal:?}, {type_name:?}): {e}"));
-    if let Some(message) = message {
-        return Err(pg_error(&message));
+    if let Some(refusal) = refusal {
+        let (sqlstate, message) = refusal.split_once(' ').expect("SQLSTATE and message");
+        let error = pg_error(message);
+        assert_eq!(
+            Some(error.sqlstate()),
+            sqlstate.parse().ok(),
+            "{literal:?}::{type_name}: {error}"
+        );
+        return Err(error);
     }
     // Raw SQL with the literal inline, since a bound parameter skips the typmod in `interval_in`.
     let quoted = format!("'{}'", literal.replace('\'', "''"));

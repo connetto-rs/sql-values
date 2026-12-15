@@ -3,8 +3,9 @@
 //! `timezonesets` directory.
 
 use sql_values::postgres::{
-    InputContext, PgTimestampTz, TimeZoneAbbreviations, TimeZoneAbbreviationsError,
+    DateTimeError, InputContext, PgTimestampTz, TimeZoneAbbreviations, TimeZoneAbbreviationsError,
 };
+use sqlstate::pg;
 
 /// The files the cases install, with the bundled ones they include.
 fn file(name: &str) -> Option<&'static str> {
@@ -161,11 +162,17 @@ fn files_postgresql_accepts_read_as_it_reads_them() {
         read("Weird", "2026-01-15 12:00 cest"),
         "2026-01-15 10:00:00+00"
     );
-    // A zone that does not exist is refused when a literal writes its abbreviation.
+    // A zone that does not exist is refused when a literal writes its abbreviation, as an error
+    // of the configuration file.
     assert_eq!(
         read("Badzone", "2026-01-15 12:00 qqq"),
         "ERROR: time zone not recognized"
     );
+    let set = load("Badzone").expect("Badzone");
+    let context = InputContext::new().with_time_zone_abbreviations(&set);
+    let refused = PgTimestampTz::parse("2026-01-15 12:00 qqq", context).unwrap_err();
+    assert_eq!(refused, DateTimeError::AbbreviationTimeZoneNotRecognized);
+    assert_eq!(refused.sqlstate(), Some(pg::CONFIG_FILE_ERROR));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! `date2timestamp` and the cross-type comparison `date_cmp_timestamp`.
 
 use core::cmp::Ordering;
+use sqlstate::{SqlState, pg};
 
 use super::{PgDate, PgTimestamp, TIMESTAMP_END_DAYS, USECS_PER_DAY, is_valid_date};
 
@@ -18,6 +19,28 @@ pub enum DateArithmeticError {
     /// A date from 294277-01-01 cast to `timestamp`.
     #[error("date out of range for timestamp")]
     DateOutOfRangeForTimestamp,
+}
+
+impl DateArithmeticError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgDate;
+    /// use sqlstate::pg;
+    ///
+    /// let last = PgDate::from_ymd(5_874_897, 12, 31).unwrap();
+    /// assert_eq!(last.checked_add_days(1).unwrap_err().sqlstate(), pg::DATETIME_FIELD_OVERFLOW);
+    /// let late = PgDate::from_ymd(294_277, 1, 1).unwrap();
+    /// assert_eq!(late.to_timestamp().unwrap_err().sqlstate(), pg::DATETIME_FIELD_OVERFLOW);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::DateOutOfRange
+            | Self::CannotSubtractInfiniteDates
+            | Self::DateOutOfRangeForTimestamp => pg::DATETIME_FIELD_OVERFLOW,
+        }
+    }
 }
 
 impl PgDate {

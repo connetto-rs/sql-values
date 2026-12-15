@@ -16,6 +16,7 @@ use core::{
     fmt,
     hash::{Hash, Hasher},
 };
+use sqlstate::{SqlState, pg};
 
 #[cfg(feature = "tzdb")]
 use jiff::{Timestamp, tz::TimeZone};
@@ -183,6 +184,48 @@ pub enum TimeZoneError {
     /// An `interval '...'` setting `interval_in` refuses.
     #[error(transparent)]
     Interval(#[from] IntervalError),
+}
+
+impl TimeZoneError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error, `interval_in`'s for an interval it
+    /// refuses.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgTimeZone;
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |setting| PgTimeZone::parse(setting).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("+168"), pg::INVALID_PARAMETER_VALUE);
+    /// assert_eq!(sqlstate("interval 'x'"), pg::INVALID_DATETIME_FORMAT);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidValue
+            | Self::OffsetOutOfRange
+            | Self::MonthsInInterval
+            | Self::DaysInInterval
+            | Self::LeapSeconds => pg::INVALID_PARAMETER_VALUE,
+            Self::Interval(error) => error.sqlstate(),
+        }
+    }
+}
+
+impl TimeZoneAbbreviationsError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error, which its check of
+    /// `timezone_abbreviations` raises.
+    ///
+    /// ```
+    /// use sql_values::postgres::TimeZoneAbbreviations;
+    /// use sqlstate::pg;
+    ///
+    /// let error = TimeZoneAbbreviations::load("Nowhere", |_| None).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::INVALID_PARAMETER_VALUE);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        pg::INVALID_PARAMETER_VALUE
+    }
 }
 
 /// A time zone as PostgreSQL's `TimeZone` setting reads it, equal to another when `SHOW timezone`

@@ -2,6 +2,7 @@
 //! PostgreSQL's order of checks.
 
 use core::cmp::Ordering;
+use sqlstate::{SqlState, pg};
 
 use super::{IntervalError, PgInterval};
 use crate::postgres::{
@@ -35,6 +36,28 @@ pub enum ShiftError {
     /// `time - interval` of an infinite interval.
     #[error("cannot subtract infinite interval from time")]
     InfiniteIntervalSubtractedFromTime,
+}
+
+impl ShiftError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::{parse_interval, parse_timestamp};
+    /// use sqlstate::pg;
+    ///
+    /// let last = parse_timestamp("294276-12-31 00:00:00").unwrap();
+    /// let error = parse_interval("1 day").unwrap().add_to_timestamp(last).unwrap_err();
+    /// assert_eq!(error.sqlstate(), pg::DATETIME_FIELD_OVERFLOW);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::TimestampOutOfRange
+            | Self::IntervalOutOfRange
+            | Self::InfiniteIntervalAddedToTime
+            | Self::InfiniteIntervalSubtractedFromTime => pg::DATETIME_FIELD_OVERFLOW,
+        }
+    }
 }
 
 impl PgInterval {

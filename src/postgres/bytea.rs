@@ -4,6 +4,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+use sqlstate::{SqlState, pg};
+
 /// Why `byteain` refuses a text, one variant per message it raises.
 ///
 /// ```
@@ -24,6 +26,25 @@ pub enum ByteaError {
     /// Hex digits that end on half a byte.
     #[error("invalid hexadecimal data: odd number of digits")]
     OddHexDigits,
+}
+
+impl ByteaError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error.
+    ///
+    /// ```
+    /// use sql_values::postgres::PgBytea;
+    /// use sqlstate::pg;
+    ///
+    /// assert_eq!(PgBytea::parse(r"\9").unwrap_err().sqlstate(), pg::INVALID_TEXT_REPRESENTATION);
+    /// assert_eq!(PgBytea::parse(r"\x0").unwrap_err().sqlstate(), pg::INVALID_PARAMETER_VALUE);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
+            Self::InvalidHexDigit(_) | Self::OddHexDigits => pg::INVALID_PARAMETER_VALUE,
+        }
+    }
 }
 
 /// A PostgreSQL `bytea`, ordered as `byteacmp` orders it and printed as `byteaout` prints it
