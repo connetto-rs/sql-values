@@ -25,6 +25,7 @@ tzdb = ["dep:jiff", "jiff/tzdb-bundle-always"]
 bigdecimal = { version = "0.4", default-features = false, optional = true }
 jiff = { version = "0.2.39", default-features = false, features = ["alloc"], optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+sqlstate = "0.2"
 thiserror = { version = "2", default-features = false }
 
 [build-dependencies]
@@ -33,7 +34,7 @@ thiserror = { version = "2", default-features = false }
 [dev-dependencies]
 testcontainers = { version = "0.27", features = ["blocking"] }
 testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "blocking"] }
-diesel = { version = "2.3", features = ["postgres", "mysql", "sqlite"] }
+diesel = { version = "2.4", features = ["postgres", "mysql", "sqlite"] }
 proptest = "1.11"
 criterion = { version = "0.8", features = ["html_reports"] }
 parking_lot = "0.12.5"
