@@ -83,9 +83,14 @@ impl From<Vec<u8>> for PgBytea {
 
 impl fmt::Display for PgBytea {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(r"\x")?;
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        write_hex(f, &self.0)
     }
+}
+
+/// `byteaout` under `bytea_output` `hex`.
+pub(super) fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
+    f.write_str(r"\x")?;
+    bytes.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
 }
 
 /// [`PgBytea::escaped`]'s printing.

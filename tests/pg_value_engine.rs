@@ -23,8 +23,8 @@ use diesel::{
 
 define_sql_function!(fn set_config(setting: Text, value: Text, is_local: Bool) -> Text);
 use sql_values::postgres::{
-    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgFloat8, PgTime, PgTimeTz,
-    PgTimestampTz, PgValue, parse_interval,
+    CastValue, InputContext, IntegerType, PgArray, PgBpchar, PgBytea, PgFloat8, PgTime, PgTimeTz,
+    PgTimestampTz, PgValue, PgValueRef, parse_interval,
 };
 
 /// Each added type converts, prints and compares as its PostgreSQL operators do.
@@ -158,6 +158,59 @@ fn pg18_value_constants() {
                 if left == right {
                     assert_eq!(hasher.hash_one(left), hasher.hash_one(right));
                 }
+            }
+        }
+    }
+}
+
+/// A `bytea`, owned or borrowed, prints, orders and hashes as `byteaout` and `byteacmp` do, alone
+/// and as an array element, and withholds its output, which `bytea_output` decides.
+#[test]
+fn pg18_bytea_values() {
+    let mut connection = postgres::connect(&pg18::PG18, "18");
+    diesel::select(set_config("bytea_output", "hex", false))
+        .get_result::<String>(&mut connection)
+        .unwrap();
+    let literals = [
+        r"\x", r"\x00", r"\x0000", r"\x01", r"\x7f", r"\x80", r"\xff", r"\xff00", r"\x00ff",
+        r"a\\b", r"\x22",
+    ];
+    let hasher = RandomState::new();
+    let values: Vec<_> = literals
+        .into_iter()
+        .map(|literal| {
+            let value = PgValue::Bytea(PgBytea::parse(literal).unwrap());
+            let expression = format!("{}::bytea", pg18::quoted(literal));
+            assert_eq!(
+                value.to_string(),
+                pg18::pg_text(&mut connection, &expression).unwrap(),
+                "{expression}"
+            );
+            assert!(value.output().is_none());
+            let array = PgValue::Array(PgArray::new(vec![Some(value.clone())]));
+            assert_eq!(
+                array.to_string(),
+                pg18::pg_text(&mut connection, &format!("ARRAY[{expression}]")).unwrap(),
+                "ARRAY[{expression}]"
+            );
+            (expression, value)
+        })
+        .collect();
+    for (left_sql, left) in &values {
+        let borrowed_left = PgValueRef::from(left);
+        for (right_sql, right) in &values {
+            let borrowed_right = PgValueRef::from(right);
+            let order = pg18::pg_order(&mut connection, left_sql, right_sql);
+            assert_eq!(Some(left.cmp(right)), order, "{left_sql} vs {right_sql}");
+            assert_eq!(
+                Some(borrowed_left.cmp(&borrowed_right)),
+                order,
+                "{left_sql} vs {right_sql}"
+            );
+            if left == right {
+                assert_eq!(hasher.hash_one(left), hasher.hash_one(right));
+                assert_eq!(hasher.hash_one(&borrowed_left), hasher.hash_one(left));
+                assert_eq!(hasher.hash_one(&borrowed_right), hasher.hash_one(right));
             }
         }
     }
