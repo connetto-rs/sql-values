@@ -12,6 +12,7 @@ use core::{
 use super::{
     array::PgArray,
     bpchar::PgBpchar,
+    bytea::{PgBytea, write_hex},
     cast::{CastError, CastValue},
     datetime::{PgDate, PgTime, PgTimeTz, PgTimestamp, PgTimestampTz},
     float8::PgFloat8,
@@ -30,13 +31,15 @@ use super::{
 /// its bytes, as under the `C` collation, and so do the strings in a `jsonb`. A `uuid` compares by
 /// its bytes, as `uuid_cmp` does. Each remaining variant has a separate comparison family,
 /// ordered after `uuid` in the order `bpchar`, `timestamptz`, `time`, `timetz`, `interval`,
-/// `double precision`. A `double precision` stands apart from the integers and `numeric`, since
-/// PostgreSQL compares them by casting the other side to `double precision`, which equates two
-/// different `numeric` values with one double. Cross-family comparisons require the caller's
-/// coercion and session settings.
+/// `double precision`, `bytea`. A `double precision` stands apart from the integers and
+/// `numeric`, since PostgreSQL compares them by casting the other side to `double precision`,
+/// which equates two different `numeric` values with one double. Cross-family comparisons
+/// require the caller's coercion and session settings.
 ///
 /// Its [`Display`](fmt::Display) uses `DateStyle` `ISO`, `TimeZone` `UTC`, `IntervalStyle`
-/// `postgres` and `extra_float_digits` `1`, as [`CastValue`]'s does.
+/// `postgres` and `extra_float_digits` `1`, as [`CastValue`]'s does, and `bytea_output` `hex`.
+///
+/// [`PgValueRef`] borrows a value's payload and compares, hashes and prints as the value does.
 ///
 /// ```
 /// extern crate alloc;
@@ -96,33 +99,17 @@ pub enum PgValue {
     /// A `double precision`, compared as `float8_cmp_internal` does, with `NaN` above every
     /// other value and `-0` equal to `0`.
     Float8(PgFloat8),
+    /// A `bytea`, compared bytewise as `byteacmp` does, a prefix before the longer value.
+    Bytea(PgBytea),
 }
 
 impl PgValue {
-    /// The rank of the value's types among the ones PostgreSQL has no operator between.
-    const fn family(&self) -> u8 {
-        match self {
-            Self::Boolean(_) => 0,
-            Self::Integer(_) | Self::Numeric(_) => 1,
-            Self::Text(_) => 2,
-            Self::Date(_) | Self::Timestamp(_) => 3,
-            Self::Array(_) => 4,
-            Self::Jsonb(_) => 5,
-            Self::Uuid(_) => 6,
-            Self::Bpchar(_) => 7,
-            Self::TimestampTz(_) => 8,
-            Self::Time(_) => 9,
-            Self::TimeTz(_) => 10,
-            Self::Interval(_) => 11,
-            Self::Float8(_) => 12,
-        }
-    }
-
     /// The value as a [`CastValue`], an integer held as `integer`.
     ///
     /// # Errors
     ///
-    /// [`CastError::OutOfRange`] for an integer outside [`IntegerType::range`].
+    /// [`CastError::OutOfRange`] for an integer outside [`IntegerType::range`], and
+    /// [`CastError::Unsupported`] for an array or a `bytea`, which [`CastValue`] does not hold.
     ///
     /// ```
     /// use sql_values::postgres::{CastError, CastValue, IntegerType, BuiltinType, PgValue};
@@ -152,7 +139,7 @@ impl PgValue {
             Self::TimeTz(value) => CastValue::TimeTz(value),
             Self::Interval(value) => CastValue::Interval(value),
             Self::Float8(value) => CastValue::Float8(value),
-            Self::Array(_) => return Err(CastError::Unsupported),
+            Self::Array(_) | Self::Bytea(_) => return Err(CastError::Unsupported),
         })
     }
 
@@ -225,7 +212,8 @@ impl PgValue {
             | Self::Timestamp(_)
             | Self::TimestampTz(_)
             | Self::Interval(_)
-            | Self::Float8(_) => false,
+            | Self::Float8(_)
+            | Self::Bytea(_) => false,
             Self::Array(array) => array
                 .elements()
                 .iter()
@@ -260,6 +248,30 @@ impl From<CastValue> for PgValue {
     }
 }
 
+/// Copies the borrowed payload.
+impl From<PgValueRef<'_>> for PgValue {
+    fn from(value: PgValueRef<'_>) -> Self {
+        match value {
+            PgValueRef::Boolean(value) => Self::Boolean(value),
+            PgValueRef::Integer(value) => Self::Integer(value),
+            PgValueRef::Numeric(value) => Self::Numeric(value.clone()),
+            PgValueRef::Text(text) => Self::Text(text.into()),
+            PgValueRef::Date(date) => Self::Date(date),
+            PgValueRef::Timestamp(at) => Self::Timestamp(at),
+            PgValueRef::Array(array) => Self::Array(array.clone()),
+            PgValueRef::Jsonb(value) => Self::Jsonb(value.clone()),
+            PgValueRef::Uuid(value) => Self::Uuid(value),
+            PgValueRef::Bpchar(value) => Self::Bpchar(PgBpchar::new(String::from(value.as_str()))),
+            PgValueRef::TimestampTz(value) => Self::TimestampTz(value),
+            PgValueRef::Time(value) => Self::Time(value),
+            PgValueRef::TimeTz(value) => Self::TimeTz(value),
+            PgValueRef::Interval(value) => Self::Interval(value),
+            PgValueRef::Float8(value) => Self::Float8(value),
+            PgValueRef::Bytea(bytes) => Self::Bytea(PgBytea::from(bytes.to_vec())),
+        }
+    }
+}
+
 impl PartialEq for PgValue {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
@@ -275,6 +287,142 @@ impl PartialOrd for PgValue {
 }
 
 impl Ord for PgValue {
+    fn cmp(&self, other: &Self) -> Ordering {
+        PgValueRef::from(self).cmp(&PgValueRef::from(other))
+    }
+}
+
+impl Hash for PgValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        PgValueRef::from(self).hash(state);
+    }
+}
+
+impl fmt::Display for PgValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        PgValueRef::from(self).fmt(f)
+    }
+}
+
+/// A [`PgValue`] whose text, bytes, `numeric`, `jsonb`, `char(n)` and array are borrowed, equal,
+/// ordered, hashed and printed as the [`PgValue`] holding the same payload.
+///
+/// ```
+/// use sql_values::postgres::{PgBpchar, PgBytea, PgNumeric, PgValue, PgValueRef};
+///
+/// let four = PgNumeric::parse("4.00").unwrap();
+/// assert_eq!(PgValueRef::Integer(4), PgValueRef::Numeric(&four));
+/// assert!(PgValueRef::Text("B") < PgValueRef::Text("a"));
+/// assert_eq!(
+///     PgValueRef::Bpchar(PgBpchar::new("ab  ")),
+///     PgValueRef::Bpchar(PgBpchar::new("ab")),
+/// );
+/// assert!(PgValueRef::Bytea(b"\x00") < PgValueRef::Bytea(b"\x00\x00"));
+/// assert!(PgValueRef::Bytea(b"\x00\x00") < PgValueRef::Bytea(b"\x01"));
+/// assert_eq!(PgValueRef::Bytea(b"hi").to_string(), r"\x6869");
+///
+/// let owned = PgValue::Text("a".into());
+/// assert!(matches!(PgValueRef::from(&owned), PgValueRef::Text("a")));
+/// let bytes = PgValue::from(PgValueRef::Bytea(b"hi"));
+/// assert_eq!(bytes, PgValue::Bytea(PgBytea::from(b"hi".to_vec())));
+/// ```
+#[derive(Debug, Clone)]
+pub enum PgValueRef<'a> {
+    /// A `boolean`.
+    Boolean(bool),
+    /// A `smallint`, `integer` or `bigint`.
+    Integer(i64),
+    /// A `numeric`.
+    Numeric(&'a PgNumeric),
+    /// A `text` or `varchar`.
+    Text(&'a str),
+    /// A `date`.
+    Date(PgDate),
+    /// A `timestamp`.
+    Timestamp(PgTimestamp),
+    /// An array.
+    Array(&'a PgArray),
+    /// A `jsonb`.
+    Jsonb(&'a PgJsonb),
+    /// A `uuid`.
+    Uuid(PgUuid),
+    /// A `char(n)`.
+    Bpchar(PgBpchar<'a>),
+    /// A `timestamptz`.
+    TimestampTz(PgTimestampTz),
+    /// A `time`.
+    Time(PgTime),
+    /// A `timetz`.
+    TimeTz(PgTimeTz),
+    /// An `interval`.
+    Interval(PgInterval),
+    /// A `double precision`.
+    Float8(PgFloat8),
+    /// A `bytea`'s bytes.
+    Bytea(&'a [u8]),
+}
+
+impl PgValueRef<'_> {
+    /// The rank of the value's types among the ones PostgreSQL has no operator between.
+    const fn family(&self) -> u8 {
+        match self {
+            Self::Boolean(_) => 0,
+            Self::Integer(_) | Self::Numeric(_) => 1,
+            Self::Text(_) => 2,
+            Self::Date(_) | Self::Timestamp(_) => 3,
+            Self::Array(_) => 4,
+            Self::Jsonb(_) => 5,
+            Self::Uuid(_) => 6,
+            Self::Bpchar(_) => 7,
+            Self::TimestampTz(_) => 8,
+            Self::Time(_) => 9,
+            Self::TimeTz(_) => 10,
+            Self::Interval(_) => 11,
+            Self::Float8(_) => 12,
+            Self::Bytea(_) => 13,
+        }
+    }
+}
+
+/// Borrows the payload without copying it.
+impl<'a> From<&'a PgValue> for PgValueRef<'a> {
+    fn from(value: &'a PgValue) -> Self {
+        match value {
+            PgValue::Boolean(value) => Self::Boolean(*value),
+            PgValue::Integer(value) => Self::Integer(*value),
+            PgValue::Numeric(value) => Self::Numeric(value),
+            PgValue::Text(text) => Self::Text(text),
+            PgValue::Date(date) => Self::Date(*date),
+            PgValue::Timestamp(at) => Self::Timestamp(*at),
+            PgValue::Array(array) => Self::Array(array),
+            PgValue::Jsonb(value) => Self::Jsonb(value),
+            PgValue::Uuid(value) => Self::Uuid(*value),
+            PgValue::Bpchar(value) => Self::Bpchar(PgBpchar::new(value.as_str())),
+            PgValue::TimestampTz(value) => Self::TimestampTz(*value),
+            PgValue::Time(value) => Self::Time(*value),
+            PgValue::TimeTz(value) => Self::TimeTz(*value),
+            PgValue::Interval(value) => Self::Interval(*value),
+            PgValue::Float8(value) => Self::Float8(*value),
+            PgValue::Bytea(value) => Self::Bytea(value.as_bytes()),
+        }
+    }
+}
+
+impl PartialEq for PgValueRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for PgValueRef<'_> {}
+
+impl PartialOrd for PgValueRef<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PgValueRef<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Boolean(left), Self::Boolean(right)) => left.cmp(right),
@@ -296,12 +444,13 @@ impl Ord for PgValue {
             (Self::TimeTz(left), Self::TimeTz(right)) => left.cmp(right),
             (Self::Interval(left), Self::Interval(right)) => left.cmp(right),
             (Self::Float8(left), Self::Float8(right)) => left.cmp(right),
+            (Self::Bytea(left), Self::Bytea(right)) => left.cmp(right),
             (left, right) => left.family().cmp(&right.family()),
         }
     }
 }
 
-impl Hash for PgValue {
+impl Hash for PgValueRef<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.family().hash(state);
         match self {
@@ -324,11 +473,12 @@ impl Hash for PgValue {
             Self::TimeTz(value) => value.hash(state),
             Self::Interval(value) => value.hash(state),
             Self::Float8(value) => value.hash(state),
+            Self::Bytea(bytes) => bytes.hash(state),
         }
     }
 }
 
-impl fmt::Display for PgValue {
+impl fmt::Display for PgValueRef<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Boolean(value) => f.write_str(if *value { "t" } else { "f" }),
@@ -346,6 +496,7 @@ impl fmt::Display for PgValue {
             Self::TimeTz(value) => write!(f, "{value}"),
             Self::Interval(value) => write!(f, "{value}"),
             Self::Float8(value) => write!(f, "{value}"),
+            Self::Bytea(bytes) => write_hex(f, bytes),
         }
     }
 }

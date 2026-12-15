@@ -50,5 +50,5 @@ pub use numeric::NonFiniteNumeric;
 pub use numeric::{NumericError, NumericTypmod, PgNumeric};
 pub use regex::{PgRegex, RegexError};
 pub use uuid::{PgUuid, UuidError};
-pub use value::PgValue;
+pub use value::{PgValue, PgValueRef};
 pub use zone::{PgTimeZone, TimeZoneAbbreviations, TimeZoneAbbreviationsError, TimeZoneError};
