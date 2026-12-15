@@ -500,3 +500,44 @@ impl fmt::Display for PgValueRef<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::{string::ToString, vec, vec::Vec};
+
+    use super::*;
+    use crate::postgres::{InputContext, PgBytea, parse_interval};
+
+    /// One value of every variant, a `numeric` with trailing zeros and a `char(n)` with trailing
+    /// blanks among them, since equality alone ignores both.
+    fn every_variant() -> Vec<PgValue> {
+        let context = InputContext::new();
+        vec![
+            PgValue::Boolean(true),
+            PgValue::Integer(-7),
+            PgValue::Numeric(PgNumeric::parse("1.50").unwrap()),
+            PgValue::Text("a b".into()),
+            PgValue::Date(PgDate::from_ymd(2026, 1, 1).unwrap()),
+            PgValue::Timestamp(PgTimestamp::parse("2026-01-01 03:00", context).unwrap()),
+            PgValue::Array(PgArray::new(vec![Some(PgValue::Integer(1)), None])),
+            PgValue::Jsonb(PgJsonb::parse(r#"{"b": 1, "a": [true]}"#).unwrap()),
+            PgValue::Uuid(PgUuid::parse("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11").unwrap()),
+            PgValue::Bpchar(PgBpchar::new("ab  ")),
+            PgValue::TimestampTz(PgTimestampTz::parse("2026-01-01 03:00+02", context).unwrap()),
+            PgValue::Time(PgTime::parse("12:00:00.5", context).unwrap()),
+            PgValue::TimeTz(PgTimeTz::parse("12:00+01", context).unwrap()),
+            PgValue::Interval(parse_interval("1 mon 2 days").unwrap()),
+            PgValue::Float8(PgFloat8::parse("0.1").unwrap()),
+            PgValue::Bytea(PgBytea::parse(r"\x00ff").unwrap()),
+        ]
+    }
+
+    #[test]
+    fn a_borrowed_value_copies_back_to_the_value_it_borrows() {
+        for value in every_variant() {
+            let copied = PgValue::from(PgValueRef::from(&value));
+            assert_eq!(copied, value);
+            assert_eq!(copied.to_string(), value.to_string());
+        }
+    }
+}

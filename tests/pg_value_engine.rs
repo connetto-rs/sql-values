@@ -133,9 +133,6 @@ fn pg18_value_constants() {
                     pg18::pg_text(&mut connection, &expression).unwrap(),
                     "{expression}"
                 );
-                let copied = PgValue::from(PgValueRef::from(&value));
-                assert_eq!(copied.to_string(), value.to_string());
-                assert_eq!(copied, value);
                 let stable = matches!(type_name, "bpchar" | "time" | "timetz");
                 assert_eq!(value.output().is_some(), stable);
                 if let Some(output) = value.output() {
@@ -190,7 +187,6 @@ fn pg18_bytea_values() {
                 "{expression}"
             );
             assert!(value.output().is_none());
-            assert_eq!(PgValue::from(PgValueRef::from(&value)), value);
             let array = PgValue::Array(PgArray::new(vec![Some(value.clone())]));
             assert_eq!(
                 array.to_string(),
