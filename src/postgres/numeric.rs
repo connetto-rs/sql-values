@@ -766,6 +766,39 @@ impl From<i64> for PgNumeric {
     }
 }
 
+/// The text `numeric_out` prints, which keeps `NaN`, the infinities and the display scale.
+#[cfg(feature = "serde")]
+impl serde::Serialize for PgNumeric {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// [`PgNumeric::parse`] of a string, refusing what `numeric_in` refuses.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PgNumeric {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(NumericText)
+    }
+}
+
+/// Reads a [`PgNumeric`] from its text.
+#[cfg(feature = "serde")]
+struct NumericText;
+
+#[cfg(feature = "serde")]
+impl serde::de::Visitor<'_> for NumericText {
+    type Value = PgNumeric;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the text of a PostgreSQL numeric")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<PgNumeric, E> {
+        PgNumeric::parse(text).map_err(E::custom)
+    }
+}
+
 /// Why a `numeric` has no `BigDecimal`, which holds finite values alone.
 #[cfg(feature = "decimal")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
