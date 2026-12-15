@@ -723,6 +723,18 @@ mod tests {
     }
 
     #[test]
+    fn a_default_column_lends_no_rows() {
+        let texts = PgTextColumn::default();
+        assert!(texts.as_texts().is_empty());
+        assert_eq!(texts.as_texts().iter().len(), 0);
+        let bytes = PgByteaColumn::default();
+        assert!(bytes.as_bytes().is_empty());
+        assert_eq!(bytes.as_bytes().iter().len(), 0);
+        assert!(!PgTexts::new("a", &[0, 1]).unwrap().is_empty());
+        assert!(!PgBytes::new(b"a", &[0, 1]).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_buffer_ends_at_most_at_u32_max() {
         assert_eq!(next_offset(0, 0), Ok(0));
         assert_eq!(
