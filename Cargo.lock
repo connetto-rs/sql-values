@@ -2271,6 +2271,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "serde",
+ "serde_json",
  "testcontainers",
  "testcontainers-modules",
  "thiserror",
