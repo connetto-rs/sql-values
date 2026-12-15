@@ -447,8 +447,32 @@ impl BuiltinType {
         }
     }
 
-    /// Whether value casts to this identity are modelled.
-    pub(crate) const fn supports_cast(self) -> bool {
+    /// Whether the casts model this type as a target. A `false` makes [`cast_literal`],
+    /// [`cast_text`] and [`cast_value`] answer [`CastError::Unsupported`] for every input.
+    ///
+    /// A `true` still leaves some inputs answered with [`CastError::Unsupported`], such as a
+    /// `timestamptz` or `timetz` text without an offset, whose value the session's `TimeZone`
+    /// decides, a date or time text such as `today` that reads the current time, a text holding
+    /// NUL, and the date and time value casts [`CastError::Unsupported`] names.
+    ///
+    /// [`cast_literal`]: super::cast_literal
+    /// [`cast_text`]: super::cast_text
+    /// [`cast_value`]: super::cast_value
+    /// [`CastError::Unsupported`]: super::CastError::Unsupported
+    ///
+    /// ```
+    /// use sql_values::postgres::{BuiltinType, CastError, cast_text};
+    ///
+    /// assert!(!BuiltinType::Inet.supports_cast());
+    /// assert_eq!(cast_text("127.0.0.1", BuiltinType::Inet), Err(CastError::Unsupported));
+    ///
+    /// let instant = BuiltinType::TimestampTz(None);
+    /// assert!(instant.supports_cast());
+    /// assert!(cast_text("2030-01-01 00:00:00+02", instant).is_ok());
+    /// assert_eq!(cast_text("2030-01-01 00:00:00", instant), Err(CastError::Unsupported));
+    /// ```
+    #[must_use]
+    pub const fn supports_cast(self) -> bool {
         matches!(
             self,
             Self::Boolean

@@ -21,8 +21,8 @@ use diesel::{
 use pg18::{connect, pg_nullable_text, pg_order, pg_text, quoted};
 use sql_values::postgres::{
     BuiltinType, CastError, CastValue, CharLength, IntegerType, IntervalFields, IntervalTypmod,
-    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, TimePrecision, cast_literal, cast_value,
-    number_constant,
+    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, TimePrecision, cast_literal, cast_text,
+    cast_value, number_constant,
 };
 
 /// Every target with the SQL that names it.
@@ -515,6 +515,34 @@ fn pg18_casts_every_literal_to_every_target() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     assert!(answered > 2_000, "only {answered} casts answered");
+}
+
+/// Every quoted literal as a `text` value under every target, skipping the casts the crate
+/// declines.
+#[test]
+#[cfg_attr(not(feature = "tzdb"), ignore = "reads IANA zone names")]
+fn pg18_casts_every_text_to_every_target() {
+    let mut conn = connect();
+    let mut mismatches = Vec::new();
+    let mut answered = 0;
+    for &text in QUOTED {
+        for (type_name, target) in targets() {
+            let got = match cast_text(text, target) {
+                Err(CastError::Unsupported) => continue,
+                got => got.map(|value| value.to_string()),
+            };
+            answered += 1;
+            let expression = format!("({}::text)::{type_name}", quoted(text));
+            let expected = pg_text(&mut conn, &expression);
+            if got != expected {
+                mismatches.push(format!(
+                    "{expression}: crate {got:?}, PostgreSQL {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    assert!(answered > 1_000, "only {answered} casts answered");
 }
 
 fn numeric(text: &str) -> PgNumeric {

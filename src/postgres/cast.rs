@@ -755,9 +755,37 @@ fn cast_quoted(text: &str, target: BuiltinType) -> Result<CastValue, CastError> 
     }
 }
 
-/// The I/O coercion of a `text` value, the target's input function without a modifier followed
-/// by the length coercion.
-fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError> {
+/// The value PostgreSQL 18's explicit cast `value::target` produces for a `text` value, or the
+/// error it raises, as [`cast_value`] casts a [`CastValue::Text`] holding `text`.
+///
+/// The cast is `pg_cast`'s I/O coercion, the target's input function without the target's
+/// modifier, followed by the length coercion. So `'1.75'::text::interval minute` reads `1.75`
+/// as seconds, where [`cast_literal`] hands `interval_in` the fields and reads it as minutes.
+///
+/// # Errors
+///
+/// The [`CastError`] PostgreSQL raises, or [`CastError::Unsupported`] for a target
+/// [`BuiltinType::supports_cast`] declines, a text holding NUL, or a text the target's input
+/// function is not modelled for.
+///
+/// ```
+/// use sql_values::postgres::{
+///     BuiltinType, CastError, IntervalFields, IntervalTypmod, Literal, cast_literal, cast_text,
+/// };
+///
+/// let id = cast_text("0B8EA0C1-7A5E-4B1F-9C2D-3E4F5A6B7C8D", BuiltinType::Uuid).unwrap();
+/// assert_eq!(id.to_string(), "0b8ea0c1-7a5e-4b1f-9c2d-3e4f5a6b7c8d");
+/// assert_eq!(
+///     cast_text("x", BuiltinType::Boolean),
+///     Err(CastError::InvalidInputSyntax(BuiltinType::Boolean)),
+/// );
+///
+/// let minute = IntervalTypmod::new(Some(IntervalFields::Minute), None).unwrap();
+/// let minute = BuiltinType::Interval(minute);
+/// assert_eq!(cast_text("1.75", minute).unwrap().to_string(), "00:00:00");
+/// assert_eq!(cast_literal(Literal::Quoted("1.75"), minute).unwrap().to_string(), "00:01:00");
+/// ```
+pub fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError> {
     // A string never holds NUL, which ends a C string.
     if text.contains('\0') {
         return Err(CastError::Unsupported);
