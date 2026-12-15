@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sql_values::{
     parse_bool, parse_pg_bytea_hex,
-    postgres::{parse_date, parse_time, parse_timestamp, parse_timestamp_tz},
+    postgres::{
+        PgBpchar, PgByteaColumn, PgBytes, PgColumnRef, PgTextColumn, PgTexts, PgValueRef,
+        parse_date, parse_time, parse_timestamp, parse_timestamp_tz,
+    },
 };
 
 // This binary runs one test, so the counter needs atomicity without cross-thread ordering.
@@ -114,6 +117,54 @@ fn allocation_contract() {
             "numeric integer queries allocated for {text}"
         );
     }
+
+    let mut names = PgTextColumn::new();
+    let mut blobs = PgByteaColumn::new();
+    for row in ["ada", "é", "bob"] {
+        names.push(row).expect("row fits");
+        blobs.push(row.as_bytes()).expect("row fits");
+    }
+    let integers = [1_i64, 2, 3];
+    let values = [
+        PgValueRef::Bpchar(PgBpchar::new("x ")),
+        PgValueRef::Bpchar(PgBpchar::new("y ".to_owned())),
+        PgValueRef::Integer(4),
+    ];
+    reset();
+    let texts = black_box(PgTexts::new(black_box("adaébob"), black_box(&[0, 3, 5, 8])))
+        .expect("offsets lay out rows");
+    let bytes = black_box(PgBytes::new(black_box(b"\x00\xff"), black_box(&[0, 1, 2])))
+        .expect("offsets lay out rows");
+    for column in [
+        PgColumnRef::Text(texts),
+        PgColumnRef::Bpchar(names.as_texts()),
+        PgColumnRef::Bytea(bytes),
+        PgColumnRef::Bytea(blobs.as_bytes()),
+        PgColumnRef::Integer(&integers),
+        PgColumnRef::Values(&values),
+    ] {
+        for index in 0..black_box(column).len() {
+            black_box(column.get(index));
+        }
+        black_box(column.iter().count());
+    }
+    black_box(texts.iter().count());
+    black_box(bytes.iter().count());
+    let n = alloc_count();
+    assert_eq!(n, 0, "building and reading column views allocated {n}");
+
+    names.clear();
+    blobs.clear();
+    reset();
+    for row in ["ada", "é"] {
+        names.push(black_box(row)).expect("row fits");
+        blobs.push(black_box(row.as_bytes())).expect("row fits");
+    }
+    let n = alloc_count();
+    assert_eq!(
+        n, 0,
+        "refilling cleared columns within their capacity allocated {n}"
+    );
 
     let nonempty: &[&str] = &[r"\x00", r"\x0001ff", r"\xABCDEF"];
     for &s in nonempty {

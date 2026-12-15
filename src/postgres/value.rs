@@ -399,6 +399,29 @@ impl PgValueRef<'_> {
             Self::Bytea(_) => 13,
         }
     }
+
+    /// The value borrowing what `self` borrows, or what it owns, without copying a payload.
+    pub(super) fn reborrow(&self) -> PgValueRef<'_> {
+        match self {
+            Self::Bpchar(value) => PgValueRef::Bpchar(PgBpchar::new(value.as_str())),
+            Self::Boolean(value) => PgValueRef::Boolean(*value),
+            Self::Integer(value) => PgValueRef::Integer(*value),
+            Self::Numeric(value) => PgValueRef::Numeric(value),
+            Self::Text(text) => PgValueRef::Text(text),
+            Self::Date(date) => PgValueRef::Date(*date),
+            Self::Timestamp(at) => PgValueRef::Timestamp(*at),
+            Self::Array(array) => PgValueRef::Array(array),
+            Self::Jsonb(value) => PgValueRef::Jsonb(value),
+            Self::Uuid(value) => PgValueRef::Uuid(*value),
+            Self::TimestampTz(value) => PgValueRef::TimestampTz(*value),
+            Self::Time(value) => PgValueRef::Time(*value),
+            Self::TimeTz(value) => PgValueRef::TimeTz(*value),
+            Self::Interval(value) => PgValueRef::Interval(*value),
+            Self::Float4(value) => PgValueRef::Float4(*value),
+            Self::Float8(value) => PgValueRef::Float8(*value),
+            Self::Bytea(bytes) => PgValueRef::Bytea(bytes),
+        }
+    }
 }
 
 /// Borrows the payload without copying it.

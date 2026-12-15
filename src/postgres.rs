@@ -7,6 +7,7 @@ mod bpchar;
 mod builtin_type;
 mod bytea;
 mod cast;
+mod column;
 mod const_expr;
 mod date_trunc;
 mod datetime;
@@ -31,6 +32,9 @@ pub use builtin_type::{BitLength, BuiltinType, TimePrecision, TypeCollation};
 pub use bytea::{ByteaError, PgBytea};
 pub use cast::{
     CastError, CastValue, CharLength, Literal, cast_literal, cast_text, cast_value, number_constant,
+};
+pub use column::{
+    ColumnOverflow, OffsetsError, PgByteaColumn, PgBytes, PgColumnRef, PgTextColumn, PgTexts,
 };
 pub use const_expr::{ConstExpr, ConstExprContext, ShowType};
 pub use date_trunc::{DateTruncError, DateTruncField};
