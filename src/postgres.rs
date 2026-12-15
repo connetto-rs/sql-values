@@ -12,7 +12,9 @@ mod date_trunc;
 mod datetime;
 mod extract;
 mod float;
+mod float4;
 mod float8;
+mod float_text;
 mod integer;
 mod interval;
 mod jsonb;
@@ -38,6 +40,7 @@ pub use datetime::{
     parse_timestamp_tz,
 };
 pub use extract::{ExtractError, ExtractField};
+pub use float4::{Float4Error, PgFloat4};
 pub use float8::{Float8Error, PgFloat8};
 pub use integer::IntegerType;
 pub use interval::{

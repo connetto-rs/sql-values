@@ -13,7 +13,7 @@ fn char_length(len: usize) -> usize {
 /// The target the input's length picks, so no input byte is spent choosing one.
 fn target(len: usize) -> BuiltinType {
     let length = CharLength::new(char_length(len));
-    match len % 19 {
+    match len % 20 {
         0 => BuiltinType::Boolean,
         1 => BuiltinType::Smallint,
         2 => BuiltinType::Integer,
@@ -32,6 +32,7 @@ fn target(len: usize) -> BuiltinType {
         15 => BuiltinType::Jsonb,
         16 => BuiltinType::Uuid,
         17 => BuiltinType::DoublePrecision,
+        18 => BuiltinType::Real,
         _ => BuiltinType::Bpchar(None),
     }
 }

@@ -13,6 +13,7 @@ use super::{
         DateTimeError, InputContext, PgDate, PgTime, PgTimeTz, PgTimestamp, PgTimestampTz,
         USECS_PER_DAY,
     },
+    float4::{Float4Error, PgFloat4},
     float8::{Float8Error, PgFloat8},
     integer::IntegerType,
     interval::{IntervalError, PgInterval, parse_interval, parse_interval_typmod},
@@ -99,6 +100,8 @@ pub enum CastValue {
     /// An `interval`, printed under the default `IntervalStyle` of `postgres`, equal to another
     /// as PostgreSQL finds it, with a month as 30 days and a day as 24 hours.
     Interval(PgInterval),
+    /// A `real`, printed under the default `extra_float_digits` of 1.
+    Float4(PgFloat4),
     /// A `double precision`, printed under the default `extra_float_digits` of 1.
     Float8(PgFloat8),
 }
@@ -111,8 +114,8 @@ pub enum CastError {
     /// Text the target's input function cannot read.
     #[error("invalid input syntax for type {}", .0.input_name())]
     InvalidInputSyntax(BuiltinType),
-    /// Text the input function of an integer type or of `double precision` reads as a number
-    /// beyond the type.
+    /// Text the input function of an integer type, of `real` or of `double precision` reads as a
+    /// number beyond the type.
     #[error("value is out of range for type {}", .0.diagnostic_name())]
     ValueOutOfRange(BuiltinType),
     /// A value the cast to an integer type finds beyond the type.
@@ -155,6 +158,12 @@ pub enum CastError {
     /// An infinite `interval` cast to `time`.
     #[error("cannot convert infinite interval to time")]
     CannotConvertInfiniteIntervalToTime,
+    /// A finite `double precision` cast to `real` beyond the finite floats.
+    #[error("value out of range: overflow")]
+    FloatOverflow,
+    /// A nonzero `double precision` cast to `real` that rounds to zero.
+    #[error("value out of range: underflow")]
+    FloatUnderflow,
     /// A value of a type with no cast to the target.
     #[error("cannot cast type {} to {}", .from.diagnostic_name(), .to.diagnostic_name())]
     CannotCast {
@@ -235,7 +244,9 @@ impl CastError {
             Self::ValueOutOfRange(_)
             | Self::OutOfRange(_)
             | Self::NumericFieldOverflow
-            | Self::NumericFormatOverflow => pg::NUMERIC_VALUE_OUT_OF_RANGE,
+            | Self::NumericFormatOverflow
+            | Self::FloatOverflow
+            | Self::FloatUnderflow => pg::NUMERIC_VALUE_OUT_OF_RANGE,
             Self::CannotConvertNaN(_) | Self::CannotConvertInfinity(_) => pg::FEATURE_NOT_SUPPORTED,
             Self::DateTimeFieldOutOfRange
             | Self::DateOutOfRange
@@ -392,11 +403,12 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 /// coercion does, and a value cast to a character type is printed by its type's output function,
 /// `boolean` as `true` or `false`. Between the other types the cast is the function `pg_cast`
 /// names, `int4_bool`, `bool_int4`, the integer narrowings, `int*_numeric`, `numeric_int*`,
-/// `i*tod`, `dtoi*`, `float8_numeric`, `numeric_float8`, `date_timestamp`, `timestamp_date`,
-/// `timestamp_time`, `timetz_time`, `time_interval`, `interval_time`, `jsonb_bool`,
-/// `jsonb_numeric`, `jsonb_int*` and `jsonb_float8`, the last two through `numeric_int*` and
-/// `numeric_float8`. A `jsonb` `null` cast to `boolean`, `numeric`, `double precision` or an
-/// integer type and an infinite `timestamp` cast to `time` are `NULL`, the only casts giving
+/// `i*tof`, `i*tod`, `ftoi*`, `dtoi*`, `ftod`, `dtof`, `float4_numeric`, `float8_numeric`,
+/// `numeric_float4`, `numeric_float8`, `date_timestamp`, `timestamp_date`, `timestamp_time`,
+/// `timetz_time`, `time_interval`, `interval_time`, `jsonb_bool`, `jsonb_numeric`, `jsonb_int*`,
+/// `jsonb_float4` and `jsonb_float8`, the last three through `numeric_int*`, `numeric_float4` and
+/// `numeric_float8`. A `jsonb` `null` cast to `boolean`, `numeric`, `real`, `double precision` or
+/// an integer type and an infinite `timestamp` cast to `time` are `NULL`, the only casts giving
 /// `NULL`. The length coercion of the target's modifier follows, which for an interval type is
 /// `interval_scale`, and a pair `pg_cast` has no cast for raises [`CastError::CannotCast`].
 ///
@@ -474,8 +486,8 @@ pub fn cast_value(value: CastValue, target: BuiltinType) -> Result<Option<CastVa
     }
 }
 
-/// The cast of a `jsonb`, by `jsonb_bool`, `jsonb_numeric`, `jsonb_int*`, `jsonb_float8` or its
-/// output function.
+/// The cast of a `jsonb`, by `jsonb_bool`, `jsonb_numeric`, `jsonb_int*`, `jsonb_float4`,
+/// `jsonb_float8` or its output function.
 fn cast_jsonb(value: PgJsonb, target: BuiltinType) -> Result<Option<CastValue>, CastError> {
     let to = target.pg_type();
     let cannot_cast = |from| CastError::CannotCastJsonb { from, to };
@@ -488,6 +500,7 @@ fn cast_jsonb(value: PgJsonb, target: BuiltinType) -> Result<Option<CastValue>, 
         | BuiltinType::Integer
         | BuiltinType::Bigint
         | BuiltinType::Numeric(_)
+        | BuiltinType::Real
         | BuiltinType::DoublePrecision => value
             .into_numeric()
             .map_err(cannot_cast)?
@@ -545,6 +558,9 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
         (CastValue::Integer(value), _) if target.takes_integer() => integer(value.into(), target),
         (CastValue::Bigint(value), _) if target.takes_integer() => integer(value, target),
         (CastValue::Numeric(value), BuiltinType::Numeric(typmod)) => numeric_typmod(value, typmod),
+        (CastValue::Numeric(value), BuiltinType::Real) => {
+            float4_value(PgFloat4::from_numeric(&value))
+        }
         (CastValue::Numeric(value), BuiltinType::DoublePrecision) => {
             float8_value(PgFloat8::from_numeric(&value))
         }
@@ -559,6 +575,18 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
                 integer(value, target)
             }
         }
+        (CastValue::Float4(value), BuiltinType::Real) => Ok(CastValue::Float4(value)),
+        (CastValue::Float4(value), BuiltinType::DoublePrecision) => {
+            Ok(CastValue::Float8(value.into()))
+        }
+        (CastValue::Float4(value), BuiltinType::Numeric(typmod)) => {
+            numeric_typmod(value.to_numeric(), typmod)
+        }
+        (CastValue::Float4(value), _) => match IntegerType::try_from(target) {
+            Ok(integer) => integer.value(value.to_integer(integer)?),
+            Err(_) => Err(cannot_cast),
+        },
+        (CastValue::Float8(value), BuiltinType::Real) => float4_value(PgFloat4::from_float8(value)),
         (CastValue::Float8(value), BuiltinType::DoublePrecision) => Ok(CastValue::Float8(value)),
         (CastValue::Float8(value), BuiltinType::Numeric(typmod)) => {
             numeric_typmod(value.to_numeric(), typmod)
@@ -624,8 +652,8 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
 }
 
 impl BuiltinType {
-    /// Whether the target is an integer type, `numeric` or `double precision`, which every
-    /// integer type casts to.
+    /// Whether the target is an integer type, `numeric`, `real` or `double precision`, which
+    /// every integer type casts to.
     const fn takes_integer(self) -> bool {
         matches!(
             self,
@@ -633,6 +661,7 @@ impl BuiltinType {
                 | Self::Integer
                 | Self::Bigint
                 | Self::Numeric(_)
+                | Self::Real
                 | Self::DoublePrecision
         )
     }
@@ -657,16 +686,19 @@ impl CastValue {
             Self::Jsonb(_) => BuiltinType::Jsonb,
             Self::Uuid(_) => BuiltinType::Uuid,
             Self::Interval(_) => BuiltinType::Interval(super::IntervalTypmod::UNMODIFIED),
+            Self::Float4(_) => BuiltinType::Real,
             Self::Float8(_) => BuiltinType::DoublePrecision,
         }
     }
 }
 
 /// The integer narrowings `int82`, `int84` and `int42`, `int*_numeric` and the `numeric()`
-/// length coercion, or `i*tod`, of an integer to a target that [`BuiltinType::takes_integer`].
+/// length coercion, `i*tof` or `i*tod`, of an integer to a target that
+/// [`BuiltinType::takes_integer`].
 fn integer(value: i64, target: BuiltinType) -> Result<CastValue, CastError> {
     match target {
         BuiltinType::Numeric(typmod) => return numeric_typmod(PgNumeric::from(value), typmod),
+        BuiltinType::Real => return Ok(CastValue::Float4(PgFloat4::from_integer(value))),
         BuiltinType::DoublePrecision => {
             return Ok(CastValue::Float8(PgFloat8::from_integer(value)));
         }
@@ -700,6 +732,16 @@ fn float8_value(value: Result<PgFloat8, Float8Error>) -> Result<CastValue, CastE
         } else {
             CastError::ValueOutOfRange(BuiltinType::DoublePrecision)
         }
+    })
+}
+
+/// A `real`, the refusal of `float4in` or `dtof` as the cast error.
+fn float4_value(value: Result<PgFloat4, Float4Error>) -> Result<CastValue, CastError> {
+    value.map(CastValue::Float4).map_err(|error| match error {
+        Float4Error::InvalidInputSyntax => CastError::InvalidInputSyntax(BuiltinType::Real),
+        Float4Error::OutOfRange(_) => CastError::ValueOutOfRange(BuiltinType::Real),
+        Float4Error::Overflow => CastError::FloatOverflow,
+        Float4Error::Underflow => CastError::FloatUnderflow,
     })
 }
 
@@ -852,6 +894,7 @@ pub fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError
         BuiltinType::Integer => int_input(text, IntegerType::Integer),
         BuiltinType::Bigint => int_input(text, IntegerType::Bigint),
         BuiltinType::Numeric(typmod) => numeric_typmod(numeric_input(text)?, typmod),
+        BuiltinType::Real => float4_value(PgFloat4::parse(text)),
         BuiltinType::DoublePrecision => float8_value(PgFloat8::parse(text)),
         BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_) => {
             Ok(character(text, target))
@@ -1062,6 +1105,7 @@ impl fmt::Display for CastValue {
             Self::Jsonb(value) => write!(f, "{value}"),
             Self::Uuid(value) => write!(f, "{value}"),
             Self::Interval(span) => write!(f, "{span}"),
+            Self::Float4(value) => write!(f, "{value}"),
             Self::Float8(value) => write!(f, "{value}"),
         }
     }

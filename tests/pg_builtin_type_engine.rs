@@ -116,7 +116,7 @@ fn hashes_equality_matches_the_planner() {
 #[test]
 fn unsupported_cast_targets() {
     for target in [
-        BuiltinType::Real,
+        BuiltinType::Money,
         BuiltinType::IntegerArray,
         BuiltinType::Record,
     ] {
@@ -254,7 +254,7 @@ fn arrays_reject_unsupported_elements_without_values() {
 
     let empty = PgArray::parse("{}", BuiltinType::Integer).unwrap();
     for target in [
-        BuiltinType::Real,
+        BuiltinType::Money,
         BuiltinType::IntegerArray,
         BuiltinType::Record,
     ] {
