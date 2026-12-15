@@ -14,6 +14,7 @@ use core::{
 
 use super::cast::{CastError, is_pg_space};
 use magnitude::Magnitude;
+use sqlstate::{SqlState, pg};
 
 /// Why PostgreSQL refuses to read or compute a `numeric`, one variant per message it raises.
 ///
@@ -36,6 +37,16 @@ pub enum NumericError {
     /// A division or remainder by zero.
     #[error("division by zero")]
     DivisionByZero,
+}
+
+impl NumericError {
+    pub(crate) const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::InvalidInputSyntax => pg::INVALID_TEXT_REPRESENTATION,
+            Self::FormatOverflow => pg::NUMERIC_VALUE_OUT_OF_RANGE,
+            Self::DivisionByZero => pg::DIVISION_BY_ZERO,
+        }
+    }
 }
 
 /// `NUMERIC_DSCALE_MAX`, the most digits after the point PostgreSQL stores.

@@ -15,7 +15,7 @@ use diesel::{
     result::Error as DieselError,
     sql_types::{Bool, Integer, Nullable, Text},
 };
-use sql_values::postgres::{BuiltinType, CastError, JsonbError, JsonbKind};
+use sql_values::postgres::{BuiltinType, CastError, JsonbError, JsonbKind, NumericError};
 
 use crate::{exit_slot::ExitSlot, postgres};
 
@@ -159,6 +159,7 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
         CastError::IntervalFieldValueOutOfRange,
         CastError::IntervalOutOfRange,
         CastError::CannotConvertInfiniteIntervalToTime,
+        CastError::Jsonb(JsonbError::Numeric(NumericError::DivisionByZero)),
     ];
     let kinds = [
         JsonbKind::Null,
@@ -188,7 +189,7 @@ pub fn pg_error(message: &str, detail: Option<&str>) -> CastError {
 }
 
 /// The text `expression` prints through its type's output function, `None` for `NULL`, or the
-/// error it raises.
+/// error it raises, whose [`CastError::sqlstate`] is the one PostgreSQL reports.
 pub fn pg_nullable_text(
     conn: &mut PgConnection,
     expression: &str,
@@ -199,7 +200,11 @@ pub fn pg_nullable_text(
         format!("CASE WHEN ({expression}) IS NULL THEN NULL ELSE format('%s', {expression}) END");
     match diesel::select(sql::<Nullable<Text>>(&printed)).get_result(conn) {
         Ok(text) => Ok(text),
-        Err(DieselError::DatabaseError(_, info)) => Err(pg_error(info.message(), info.details())),
+        Err(DieselError::DatabaseError(_, info)) => {
+            let error = pg_error(info.message(), info.details());
+            assert_eq!(error.sqlstate(), info.sqlstate(), "{expression}: {error}");
+            Err(error)
+        }
         Err(other) => panic!("{expression}: {other}"),
     }
 }

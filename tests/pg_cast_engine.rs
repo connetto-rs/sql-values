@@ -21,8 +21,8 @@ use diesel::{
 use pg18::{connect, pg_nullable_text, pg_order, pg_text, quoted};
 use sql_values::postgres::{
     BuiltinType, CastError, CastValue, CharLength, IntegerType, IntervalFields, IntervalTypmod,
-    Literal, NumericTypmod, PgBpchar, PgNumeric, PgValue, TimePrecision, cast_literal, cast_text,
-    cast_value, number_constant,
+    JsonbError, JsonbKind, Literal, NumericError, NumericTypmod, PgBpchar, PgNumeric, PgValue,
+    TimePrecision, cast_literal, cast_text, cast_value, number_constant,
 };
 
 /// Every target with the SQL that names it.
@@ -1098,6 +1098,169 @@ fn pg18_compares_every_value_pair() {
                     "{left_sql} and {right_sql} are equal but hash apart"
                 ));
             }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// An expression raising each [`CastError`] with the message and the SQLSTATE PostgreSQL 18
+/// reports with it.
+#[test]
+fn pg18_reports_every_cast_error_with_its_sqlstate() {
+    let interval = BuiltinType::Interval(IntervalTypmod::UNMODIFIED);
+    let refusals = [
+        (
+            "'x'::boolean",
+            CastError::InvalidInputSyntax(BuiltinType::Boolean),
+        ),
+        (
+            "'x'::smallint",
+            CastError::InvalidInputSyntax(BuiltinType::Smallint),
+        ),
+        (
+            "'x'::integer",
+            CastError::InvalidInputSyntax(BuiltinType::Integer),
+        ),
+        (
+            "'x'::bigint",
+            CastError::InvalidInputSyntax(BuiltinType::Bigint),
+        ),
+        (
+            "'x'::numeric",
+            CastError::InvalidInputSyntax(BuiltinType::Numeric(None)),
+        ),
+        (
+            "'x'::float8",
+            CastError::InvalidInputSyntax(BuiltinType::DoublePrecision),
+        ),
+        (
+            "'x'::uuid",
+            CastError::InvalidInputSyntax(BuiltinType::Uuid),
+        ),
+        (
+            "'x'::date",
+            CastError::InvalidInputSyntax(BuiltinType::Date),
+        ),
+        (
+            "'x'::time",
+            CastError::InvalidInputSyntax(BuiltinType::Time(None)),
+        ),
+        (
+            "'x'::timetz",
+            CastError::InvalidInputSyntax(BuiltinType::TimeTz(None)),
+        ),
+        (
+            "'x'::timestamp",
+            CastError::InvalidInputSyntax(BuiltinType::Timestamp(None)),
+        ),
+        (
+            "'x'::timestamptz",
+            CastError::InvalidInputSyntax(BuiltinType::TimestampTz(None)),
+        ),
+        ("'x'::interval", CastError::InvalidInputSyntax(interval)),
+        (
+            "'99999999999'::integer",
+            CastError::ValueOutOfRange(BuiltinType::Integer),
+        ),
+        (
+            "'1e400'::float8",
+            CastError::ValueOutOfRange(BuiltinType::DoublePrecision),
+        ),
+        (
+            "99999999999::integer",
+            CastError::OutOfRange(BuiltinType::Integer),
+        ),
+        (
+            "'NaN'::numeric::integer",
+            CastError::CannotConvertNaN(BuiltinType::Integer),
+        ),
+        (
+            "'Infinity'::numeric::bigint",
+            CastError::CannotConvertInfinity(BuiltinType::Bigint),
+        ),
+        ("'123.45'::numeric(3, 1)", CastError::NumericFieldOverflow),
+        ("'1e1000000'::numeric", CastError::NumericFormatOverflow),
+        ("'2026-02-30'::date", CastError::DateTimeFieldOutOfRange),
+        ("'4714-11-23 BC'::date", CastError::DateOutOfRange),
+        ("'4714-11-23 BC'::timestamp", CastError::TimestampOutOfRange),
+        (
+            "'294277-01-01'::date::timestamp",
+            CastError::DateOutOfRangeForTimestamp,
+        ),
+        (
+            "'12:00+16'::timetz",
+            CastError::TimeZoneDisplacementOutOfRange,
+        ),
+        (
+            "'2147483648 days'::interval",
+            CastError::IntervalFieldValueOutOfRange,
+        ),
+        ("'178956971 years'::interval", CastError::IntervalOutOfRange),
+        (
+            "'infinity'::interval::time",
+            CastError::CannotConvertInfiniteIntervalToTime,
+        ),
+        (
+            "1::integer::date",
+            CastError::CannotCast {
+                from: BuiltinType::Integer,
+                to: BuiltinType::Date,
+            },
+        ),
+        (
+            "'\"x\"'::jsonb::integer",
+            CastError::CannotCastJsonb {
+                from: JsonbKind::String,
+                to: BuiltinType::Integer,
+            },
+        ),
+        ("'nul'::jsonb", CastError::Jsonb(JsonbError::InvalidToken)),
+        (
+            r#"'"\u0000"'::jsonb"#,
+            CastError::Jsonb(JsonbError::CodePointZero),
+        ),
+        (
+            "'1e1000000'::jsonb",
+            CastError::Jsonb(JsonbError::Numeric(NumericError::FormatOverflow)),
+        ),
+        (
+            "'x'::numeric",
+            CastError::Jsonb(JsonbError::Numeric(NumericError::InvalidInputSyntax)),
+        ),
+        (
+            "1::numeric / 0",
+            CastError::Jsonb(JsonbError::Numeric(NumericError::DivisionByZero)),
+        ),
+        ("'{1'::integer[]", CastError::MalformedArrayLiteral),
+        (
+            "'{{{{{{{1}}}}}}}'::integer[]",
+            CastError::ArrayDimensionsExceeded,
+        ),
+        ("'[2:1]={1}'::integer[]", CastError::UpperBoundLessThanLower),
+        (
+            "'[1:2147483647]={1}'::integer[]",
+            CastError::ArrayUpperBoundTooLarge(i32::MAX),
+        ),
+        (
+            "'[-2147483648:2147483646]={1}'::integer[]",
+            CastError::ArraySizeExceeded,
+        ),
+        (
+            "'[1:2147483648]={1}'::integer[]",
+            CastError::ArrayBoundOutOfRange,
+        ),
+    ];
+    let mut conn = connect();
+    let mut mismatches = Vec::new();
+    for (expression, error) in refusals {
+        let expected = Err((error.to_string(), error.sqlstate()));
+        // `pg_text` refuses with the SQLSTATE PostgreSQL reports.
+        let refusal = pg_text(&mut conn, expression)
+            .map_err(|refusal| (refusal.to_string(), refusal.sqlstate()));
+        if refusal != expected {
+            mismatches.push(format!(
+                "{expression}: crate {expected:?}, PostgreSQL {refusal:?}"
+            ));
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));

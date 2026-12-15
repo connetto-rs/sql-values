@@ -4,6 +4,7 @@
 
 use alloc::string::{String, ToString};
 use core::fmt;
+use sqlstate::{SqlState, pg};
 
 use super::{
     BuiltinType,
@@ -200,6 +201,61 @@ pub enum CastError {
     /// `date` or `timestamp` to `timestamptz` is modelled.
     #[error("cast not modelled")]
     Unsupported,
+}
+
+impl CastError {
+    /// The SQLSTATE PostgreSQL 18 reports with this error, or `None` for
+    /// [`CastError::Unsupported`].
+    ///
+    /// ```
+    /// use sql_values::postgres::{BuiltinType, CastError, Literal, cast_literal};
+    /// use sqlstate::pg;
+    ///
+    /// let sqlstate = |text, target| cast_literal(Literal::Quoted(text), target).unwrap_err().sqlstate();
+    /// assert_eq!(sqlstate("abc", BuiltinType::Uuid), Some(pg::INVALID_TEXT_REPRESENTATION));
+    /// assert_eq!(sqlstate("abc", BuiltinType::Date), Some(pg::INVALID_DATETIME_FORMAT));
+    /// assert_eq!(sqlstate("99999999999", BuiltinType::Integer), Some(pg::NUMERIC_VALUE_OUT_OF_RANGE));
+    /// assert_eq!(CastError::Unsupported.sqlstate(), None);
+    /// ```
+    #[must_use]
+    pub const fn sqlstate(&self) -> Option<SqlState> {
+        Some(match self {
+            // `DateTimeParseError` reports `DTERR_BAD_FORMAT` as an invalid datetime format.
+            Self::InvalidInputSyntax(
+                BuiltinType::Date
+                | BuiltinType::Time(_)
+                | BuiltinType::TimeTz(_)
+                | BuiltinType::Timestamp(_)
+                | BuiltinType::TimestampTz(_)
+                | BuiltinType::Interval(_),
+            ) => pg::INVALID_DATETIME_FORMAT,
+            Self::InvalidInputSyntax(_) | Self::MalformedArrayLiteral => {
+                pg::INVALID_TEXT_REPRESENTATION
+            }
+            Self::ValueOutOfRange(_)
+            | Self::OutOfRange(_)
+            | Self::NumericFieldOverflow
+            | Self::NumericFormatOverflow => pg::NUMERIC_VALUE_OUT_OF_RANGE,
+            Self::CannotConvertNaN(_) | Self::CannotConvertInfinity(_) => pg::FEATURE_NOT_SUPPORTED,
+            Self::DateTimeFieldOutOfRange
+            | Self::DateOutOfRange
+            | Self::TimestampOutOfRange
+            | Self::DateOutOfRangeForTimestamp
+            | Self::IntervalOutOfRange
+            | Self::CannotConvertInfiniteIntervalToTime => pg::DATETIME_FIELD_OVERFLOW,
+            Self::TimeZoneDisplacementOutOfRange => pg::INVALID_TIME_ZONE_DISPLACEMENT_VALUE,
+            Self::IntervalFieldValueOutOfRange => pg::INTERVAL_FIELD_OVERFLOW,
+            Self::CannotCast { .. } => pg::CANNOT_COERCE,
+            Self::CannotCastJsonb { .. } => pg::INVALID_PARAMETER_VALUE,
+            Self::Jsonb(error) => error.sqlstate(),
+            Self::UpperBoundLessThanLower => pg::ARRAY_SUBSCRIPT_ERROR,
+            Self::ArrayDimensionsExceeded
+            | Self::ArrayUpperBoundTooLarge(_)
+            | Self::ArraySizeExceeded
+            | Self::ArrayBoundOutOfRange => pg::PROGRAM_LIMIT_EXCEEDED,
+            Self::Unsupported => return None,
+        })
+    }
 }
 
 /// The value PostgreSQL 18's explicit cast `literal::target` produces, or the error it raises,

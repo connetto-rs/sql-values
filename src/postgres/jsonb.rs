@@ -16,6 +16,8 @@ use core::{
     mem,
 };
 
+use sqlstate::{SqlState, pg};
+
 use super::numeric::{NumericError, PgNumeric};
 
 /// Why `jsonb_in` refuses a text, one variant per detail PostgreSQL gives, each printed as
@@ -94,6 +96,29 @@ pub enum JsonbError {
     /// A number `numeric_in` refuses, one beyond the weight or scale PostgreSQL stores.
     #[error(transparent)]
     Numeric(NumericError),
+}
+
+impl JsonbError {
+    pub(crate) const fn sqlstate(&self) -> SqlState {
+        match self {
+            Self::CodePointZero => pg::UNTRANSLATABLE_CHARACTER,
+            Self::Numeric(error) => error.sqlstate(),
+            Self::InvalidToken
+            | Self::InvalidEscape
+            | Self::UnescapedControlCharacter
+            | Self::UnicodeEscapeFormat
+            | Self::HighSurrogateRepeated
+            | Self::LowSurrogateExpected
+            | Self::ExpectedValue
+            | Self::ExpectedString
+            | Self::ExpectedStringOrObjectEnd
+            | Self::ExpectedColon
+            | Self::ExpectedCommaOrObjectEnd
+            | Self::ExpectedCommaOrArrayEnd
+            | Self::ExpectedEnd
+            | Self::UnexpectedEnd => pg::INVALID_TEXT_REPRESENTATION,
+        }
+    }
 }
 
 /// The kind of a top-level `jsonb` value, as `cannotCastJsonbValue` names it when a cast to a
