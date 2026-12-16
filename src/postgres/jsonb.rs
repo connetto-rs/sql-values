@@ -857,6 +857,39 @@ impl fmt::Display for PgJsonb {
     }
 }
 
+/// The text `jsonb_out` prints, which keeps every number's scale.
+#[cfg(feature = "serde")]
+impl serde::Serialize for PgJsonb {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// [`PgJsonb::parse`] of a string, refusing what `jsonb_in` refuses.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PgJsonb {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(JsonbText)
+    }
+}
+
+/// Reads a [`PgJsonb`] from its text.
+#[cfg(feature = "serde")]
+struct JsonbText;
+
+#[cfg(feature = "serde")]
+impl serde::de::Visitor<'_> for JsonbText {
+    type Value = PgJsonb;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the text of a PostgreSQL jsonb")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<PgJsonb, E> {
+        PgJsonb::parse(text).map_err(E::custom)
+    }
+}
+
 impl PartialEq for PgJsonb {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal

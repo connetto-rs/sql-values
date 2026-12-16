@@ -134,3 +134,36 @@ impl fmt::Display for PgUuid {
         })
     }
 }
+
+/// The text `uuid_out` prints.
+#[cfg(feature = "serde")]
+impl serde::Serialize for PgUuid {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// [`PgUuid::parse`] of a string, refusing what `uuid_in` refuses.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PgUuid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(UuidText)
+    }
+}
+
+/// Reads a [`PgUuid`] from its text.
+#[cfg(feature = "serde")]
+struct UuidText;
+
+#[cfg(feature = "serde")]
+impl serde::de::Visitor<'_> for UuidText {
+    type Value = PgUuid;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the text of a PostgreSQL uuid")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<PgUuid, E> {
+        PgUuid::parse(text).map_err(E::custom)
+    }
+}
