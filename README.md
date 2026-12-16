@@ -48,4 +48,4 @@ let document = PgJsonb::parse(r#"{"bb": 1.50, "a": [true, null]}"#).unwrap();
 assert_eq!(document.to_string(), r#"{"a": [true, null], "bb": 1.50}"#);
 ```
 
-The crate supports `no_std`. IANA time zone names such as `Europe/Rome` load from jiff's bundled database through the `tzdb` feature, and without it a zone setting reads as in a PostgreSQL with no time zone files, accepting `GMT`, offsets and POSIX rules. Decimal parsing is available through the `decimal` feature, conversions to and from jiff's date and time types through the `jiff` feature, and `serde` support for interval, date, time and numeric values through the `serde` feature.
+The crate supports `no_std`. IANA time zone names such as `Europe/Rome` load from jiff's bundled database through the `tzdb` feature, and without it a zone setting reads as in a PostgreSQL with no time zone files, accepting `GMT`, offsets and POSIX rules. Decimal parsing is available through the `decimal` feature, conversions to and from jiff's date and time types through the `jiff` feature, and `serde` support for interval, date, time, numeric, uuid and jsonb values through the `serde` feature.
