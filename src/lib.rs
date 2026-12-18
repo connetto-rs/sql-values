@@ -26,23 +26,70 @@ pub fn parse_bool(text: &str) -> Option<bool> {
 /// assert_eq!(sql_values::parse_pg_bytea_hex(r"\x4869"), Some(vec![0x48, 0x69]));
 /// ```
 pub fn parse_pg_bytea_hex(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 || bytes[0] != b'\\' || bytes[1] != b'x' {
-        return None;
-    }
+    decode_hex(text.strip_prefix(r"\x")?.as_bytes()).ok()
+}
 
-    let hex_part = &bytes[2..];
-    if !hex_part.len().is_multiple_of(2) {
-        return None;
-    }
+/// Why strict hexadecimal decoding fails.
+///
+/// ```
+/// use sql_values::{HexError, decode_hex};
+///
+/// assert_eq!(decode_hex(b"+1"), Err(HexError::InvalidDigit(b'+')));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum HexError {
+    /// Hex digits that end on half a byte.
+    #[error("invalid hexadecimal data: odd number of digits")]
+    OddDigitCount,
+    /// The first byte that is not an ASCII hex digit.
+    #[error("invalid hexadecimal digit: \"{}\"", char::from(*.0))]
+    InvalidDigit(u8),
+}
 
-    let mut result = Vec::with_capacity(hex_part.len() / 2);
-    for i in (0..hex_part.len()).step_by(2) {
-        let high = hex_digit(hex_part[i])?;
-        let low = hex_digit(hex_part[i + 1])?;
-        result.push((high << 4) | low);
+/// Decode prefixless ASCII hex without whitespace or signs.
+///
+/// ```
+/// assert_eq!(sql_values::decode_hex(b"AbCd"), Ok(vec![0xab, 0xcd]));
+/// ```
+///
+/// # Errors
+/// Returns the first invalid digit or an odd digit count.
+pub fn decode_hex(digits: &[u8]) -> Result<Vec<u8>, HexError> {
+    let mut output = Vec::with_capacity(digits.len() / 2);
+    decode_hex_into(digits, &mut output)?;
+    Ok(output)
+}
+
+/// Append strict prefixless hex bytes, preserving the output's contents on error.
+///
+/// ```
+/// let mut output = vec![0x12];
+/// sql_values::decode_hex_into(b"AbCd", &mut output).unwrap();
+/// assert_eq!(output, [0x12, 0xab, 0xcd]);
+/// ```
+///
+/// # Errors
+/// Returns the first invalid digit or an odd digit count.
+pub fn decode_hex_into(digits: &[u8], output: &mut Vec<u8>) -> Result<(), HexError> {
+    let original_length = output.len();
+    let mut remaining = digits.iter().copied();
+    while let Some(high) = remaining.next() {
+        let decoded = hex_digit(high)
+            .ok_or(HexError::InvalidDigit(high))
+            .and_then(|high| {
+                let low = remaining.next().ok_or(HexError::OddDigitCount)?;
+                let low = hex_digit(low).ok_or(HexError::InvalidDigit(low))?;
+                Ok((high << 4) | low)
+            });
+        match decoded {
+            Ok(byte) => output.push(byte),
+            Err(error) => {
+                output.truncate(original_length);
+                return Err(error);
+            }
+        }
     }
-    Some(result)
+    Ok(())
 }
 
 /// Parse integer text with an optional leading sign.
