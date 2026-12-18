@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use sql_values::parse_pg_bytea_hex;
+use sql_values::{HexError, decode_hex, decode_hex_into, parse_pg_bytea_hex};
 
 /// Decode through `u8::from_str_radix`, independently of the crate's nibble table.
 fn reference(text: &str) -> Option<Vec<u8>> {
@@ -16,6 +16,25 @@ fn reference(text: &str) -> Option<Vec<u8>> {
 }
 
 fuzz_target!(|data: &[u8]| {
+    let expected_error = data
+        .iter()
+        .find(|byte| !byte.is_ascii_hexdigit())
+        .map(|&byte| HexError::InvalidDigit(byte))
+        .or_else(|| (!data.len().is_multiple_of(2)).then_some(HexError::OddDigitCount));
+    let decoded = decode_hex(data);
+    assert_eq!(decoded.as_ref().err().copied(), expected_error);
+    let mut output = vec![0x12, 0x34];
+    let appended = decode_hex_into(data, &mut output);
+    assert_eq!(appended.as_ref().err().copied(), expected_error);
+    match decoded {
+        Ok(bytes) => {
+            assert_eq!(&output[..2], &[0x12, 0x34]);
+            assert_eq!(&output[2..], bytes);
+            let text = core::str::from_utf8(data).unwrap();
+            assert_eq!(Some(bytes), reference(&format!(r"\x{text}")));
+        }
+        Err(_) => assert_eq!(output, [0x12, 0x34]),
+    }
     let Ok(text) = core::str::from_utf8(data) else {
         return;
     };

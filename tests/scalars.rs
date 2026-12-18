@@ -1,4 +1,72 @@
-use sql_values::{parse_bool, parse_f64, parse_i64, parse_pg_bytea_hex};
+use sql_values::{
+    HexError, decode_hex, decode_hex_into, parse_bool, parse_f64, parse_i64, parse_pg_bytea_hex,
+};
+
+#[test]
+fn decodes_strict_hex_case_and_empty_input() {
+    for digits in [b"abcd".as_slice(), b"ABCD", b"AbCd"] {
+        assert_eq!(decode_hex(digits), Ok(vec![0xab, 0xcd]));
+    }
+    assert_eq!(decode_hex(b""), Ok(vec![]));
+}
+
+#[test]
+fn rejects_hex_sign_prefix_and_whitespace() {
+    for (digits, invalid) in [
+        (b"+1".as_slice(), b'+'),
+        (b"\\x00", b'\\'),
+        (b"0x00", b'x'),
+        (b" ab", b' '),
+        (b"ab cd", b' '),
+        (b"ab\n", b'\n'),
+        (&[0xff, b'0'], 0xff),
+    ] {
+        assert_eq!(decode_hex(digits), Err(HexError::InvalidDigit(invalid)));
+    }
+}
+
+#[test]
+fn reports_first_invalid_hex_digit_before_odd_count() {
+    for (digits, expected) in [
+        (b"abc".as_slice(), HexError::OddDigitCount),
+        (b"zbc", HexError::InvalidDigit(b'z')),
+        (b"abz", HexError::InvalidDigit(b'z')),
+        (b"a!z", HexError::InvalidDigit(b'!')),
+        (b"ab?z", HexError::InvalidDigit(b'?')),
+        (b"a", HexError::OddDigitCount),
+    ] {
+        assert_eq!(decode_hex(digits), Err(expected));
+    }
+}
+
+#[test]
+fn appends_hex_bytes_and_preserves_output_on_error() {
+    let mut output = vec![0x12, 0x34];
+    assert_eq!(decode_hex_into(b"AbCd", &mut output), Ok(()));
+    assert_eq!(output, [0x12, 0x34, 0xab, 0xcd]);
+    assert_eq!(decode_hex_into(b"", &mut output), Ok(()));
+    for (digits, expected) in [
+        (b"+1".as_slice(), HexError::InvalidDigit(b'+')),
+        (b"abcz", HexError::InvalidDigit(b'z')),
+        (b"abz0", HexError::InvalidDigit(b'z')),
+        (b"abc", HexError::OddDigitCount),
+    ] {
+        assert_eq!(decode_hex_into(digits, &mut output), Err(expected));
+        assert_eq!(output, [0x12, 0x34, 0xab, 0xcd]);
+    }
+}
+
+#[test]
+fn hex_errors_use_postgres_messages() {
+    assert_eq!(
+        HexError::OddDigitCount.to_string(),
+        "invalid hexadecimal data: odd number of digits"
+    );
+    assert_eq!(
+        HexError::InvalidDigit(b'+').to_string(),
+        "invalid hexadecimal digit: \"+\""
+    );
+}
 
 #[cfg(feature = "decimal")]
 use bigdecimal::BigDecimal;

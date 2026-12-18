@@ -151,9 +151,7 @@ fn read_hex(digits: &str) -> Result<Vec<u8>, ByteaError> {
 /// The value of the hex digit at byte `at` of `digits`, which every caller reaches over ASCII
 /// alone, so `at` starts a character.
 fn hex_value(digits: &str, at: usize) -> Result<u8, ByteaError> {
-    char::from(digits.as_bytes()[at])
-        .to_digit(16)
-        .and_then(|value| u8::try_from(value).ok())
+    crate::hex_digit(digits.as_bytes()[at])
         .ok_or_else(|| ByteaError::InvalidHexDigit(digits[at..].chars().next().unwrap_or_default()))
 }
 
