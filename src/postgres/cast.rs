@@ -376,13 +376,33 @@ pub fn cast_literal(literal: Literal<'_>, target: BuiltinType) -> Result<CastVal
 /// ```
 pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
-    match scan_number(unsigned.as_bytes()) {
-        None => Err(CastError::Unsupported),
-        Some(NumberToken::Integer) => [IntegerType::Integer, IntegerType::Bigint]
-            .into_iter()
-            .find_map(|integer| int_input(text, integer).ok())
-            .map_or_else(|| numeric_input(text).map(CastValue::Numeric), Ok),
-        Some(NumberToken::Decimal) => numeric_input(text).map(CastValue::Numeric),
+    match number_literal_type(unsigned, unsigned.len() != text.len()) {
+        Some(BuiltinType::Integer) => int_input(text, IntegerType::Integer),
+        Some(BuiltinType::Bigint) => int_input(text, IntegerType::Bigint),
+        Some(BuiltinType::Numeric(None)) => numeric_input(text).map(CastValue::Numeric),
+        _ => Err(CastError::Unsupported),
+    }
+}
+
+/// The PostgreSQL type of an unsigned numeric token, optionally negated, without constructing its value.
+///
+/// ```
+/// use sql_values::postgres::{BuiltinType, number_literal_type};
+///
+/// assert_eq!(number_literal_type("2147483648", false), Some(BuiltinType::Bigint));
+/// assert_eq!(number_literal_type("2147483648", true), Some(BuiltinType::Integer));
+/// assert_eq!(number_literal_type("1.5", false), Some(BuiltinType::Numeric(None)));
+/// assert_eq!(number_literal_type("invalid", false), None);
+/// ```
+#[must_use]
+pub fn number_literal_type(digits: &str, negative: bool) -> Option<BuiltinType> {
+    match scan_number(digits.as_bytes())? {
+        NumberToken::Integer => Some(match int_in(digits, IntegerType::Bigint, negative) {
+            Ok(value) if i32::try_from(value).is_ok() => BuiltinType::Integer,
+            Ok(_) => BuiltinType::Bigint,
+            Err(_) => BuiltinType::Numeric(None),
+        }),
+        NumberToken::Decimal => Some(BuiltinType::Numeric(None)),
     }
 }
 
@@ -1022,7 +1042,7 @@ enum IntInputError {
 
 /// `int_in` read as `integer`, mapping its refusal to the error naming that type.
 fn int_input(text: &str, integer: IntegerType) -> Result<CastValue, CastError> {
-    let value = int_in(text, integer).map_err(|error| match error {
+    let value = int_in(text, integer, false).map_err(|error| match error {
         IntInputError::Syntax => CastError::InvalidInputSyntax(integer.into()),
         IntInputError::Range => CastError::ValueOutOfRange(integer.into()),
     })?;
@@ -1034,10 +1054,10 @@ fn int_input(text: &str, integer: IntegerType) -> Result<CastValue, CastError> {
 /// `pg_strtoint16`, `pg_strtoint32` or `pg_strtoint64` by `integer`, reading blanks, a sign, a
 /// decimal, `0x`, `0o` or `0b` integer with single underscores between digits, then blanks. An
 /// overflow stops the read where it happens, before any trailing junk is seen.
-fn int_in(text: &str, integer: IntegerType) -> Result<i64, IntInputError> {
+fn int_in(text: &str, integer: IntegerType, negative: bool) -> Result<i64, IntInputError> {
     let bytes = text.as_bytes();
     let mut at = bytes.iter().take_while(|&&b| is_pg_space(b)).count();
-    let negative = bytes.get(at) == Some(&b'-');
+    let negative = negative || bytes.get(at) == Some(&b'-');
     at += usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
     let radix = match (bytes.get(at), bytes.get(at + 1)) {
         (Some(b'0'), Some(b'x' | b'X')) => 16,
