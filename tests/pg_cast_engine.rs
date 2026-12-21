@@ -50,6 +50,7 @@ fn targets() -> Vec<(&'static str, BuiltinType)> {
         ("char", BuiltinType::Bpchar(length(1))),
         ("char(4)", BuiltinType::Bpchar(length(4))),
         ("bpchar", BuiltinType::Bpchar(None)),
+        ("name", BuiltinType::Name),
         ("date", BuiltinType::Date),
         ("timestamp", BuiltinType::Timestamp(None)),
         (
@@ -248,6 +249,9 @@ const QUOTED: &[&str] = &[
     "日本語テキスト",
     "  lead",
     "a'b",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaéb",
     // date and time
     "2026-01-01",
     "2026-01-01 23:00",
@@ -707,6 +711,12 @@ const VALUES: &[(&str, &str)] = &[
     ("t", "char(4)"),
     ("12", "char(4)"),
     ("ab  ", "bpchar"),
+    (
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  x",
+        "bpchar",
+    ),
+    ("ab  ", "name"),
+    ("12", "name"),
     ("2026-01-01", "date"),
     ("4714-11-24 BC", "date"),
     ("294276-12-31", "date"),

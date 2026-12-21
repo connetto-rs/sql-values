@@ -82,6 +82,7 @@ fn element_targets() -> Vec<(&'static str, BuiltinType)> {
             "varchar(3)",
             BuiltinType::Varchar(Some(CharLength::new(3).expect("a length"))),
         ),
+        ("name", BuiltinType::Name),
         ("date", BuiltinType::Date),
         ("timestamp", BuiltinType::Timestamp(None)),
         ("boolean", BuiltinType::Boolean),
