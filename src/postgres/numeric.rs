@@ -860,3 +860,65 @@ impl TryFrom<&PgNumeric> for bigdecimal::BigDecimal {
         Ok(Self::new(integer, scale).with_scale(finite.dscale))
     }
 }
+
+/// The value printed with the `BigDecimal`'s scale digits after the point, none for a negative
+/// scale, as `numeric_in` reads its text.
+///
+/// # Errors
+///
+/// [`NumericError::FormatOverflow`] for a value beyond the weight or display scale PostgreSQL
+/// stores.
+///
+/// ```
+/// use bigdecimal::BigDecimal;
+/// use sql_values::postgres::{NumericError, PgNumeric};
+///
+/// let decimal = |text: &str| text.parse::<BigDecimal>().unwrap();
+/// let numeric = |text| PgNumeric::try_from(&decimal(text));
+/// assert_eq!(numeric("-1234.5600").unwrap().to_string(), "-1234.5600");
+/// assert_eq!(numeric("1E+3").unwrap().to_string(), "1000");
+/// assert_eq!(numeric("1E-16384"), Err(NumericError::FormatOverflow));
+/// ```
+#[cfg(feature = "decimal")]
+impl TryFrom<&bigdecimal::BigDecimal> for PgNumeric {
+    type Error = NumericError;
+
+    fn try_from(decimal: &bigdecimal::BigDecimal) -> Result<Self, Self::Error> {
+        use bigdecimal::{ToPrimitive, num_bigint::Sign};
+
+        let (integer, scale) = decimal.as_bigint_and_scale();
+        let magnitude = integer.magnitude();
+        let digits = magnitude
+            .to_u128()
+            .map_or_else(|| magnitude.to_radix_be(10), u128_digits);
+        let length = i64::try_from(digits.len()).expect("a numeric has under 2^63 digits");
+        // The last digit sits at power `-scale` of ten, and a weight past `i64` is past
+        // `MAX_WEIGHT` as well.
+        let weight = (length - 1)
+            .checked_sub(scale)
+            .ok_or(NumericError::FormatOverflow)?;
+        let mut finite = Finite {
+            negative: integer.sign() == Sign::Minus,
+            digits,
+            weight,
+            dscale: scale.max(0),
+        };
+        finite.normalise();
+        finite.check_storable()?;
+        Ok(Self(Repr::Finite(finite)))
+    }
+}
+
+/// The decimal digits of `value`, most significant first, none for zero.
+#[cfg(feature = "decimal")]
+fn u128_digits(mut value: u128) -> Vec<u8> {
+    let count = value.checked_ilog10().map_or(0, |log| {
+        usize::try_from(log).expect("a digit count fits usize") + 1
+    });
+    let mut digits = alloc::vec![0; count];
+    for digit in digits.iter_mut().rev() {
+        *digit = u8::try_from(value % 10).expect("a decimal digit fits u8");
+        value /= 10;
+    }
+    digits
+}
