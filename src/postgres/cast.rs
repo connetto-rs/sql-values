@@ -78,7 +78,7 @@ pub enum CastValue {
     Bigint(i64),
     /// A `numeric`.
     Numeric(PgNumeric),
-    /// A `text` or `varchar`.
+    /// A `text`, `varchar` or `name`.
     Text(String),
     /// A `char(n)`, blank-padded to its length as PostgreSQL holds it, equal to another as
     /// PostgreSQL finds it, ignoring trailing blanks.
@@ -391,15 +391,16 @@ pub fn number_constant(text: &str) -> Result<CastValue, CastError> {
 ///
 /// A value of a character type is read by the target's input function, as `pg_cast`'s I/O
 /// coercion does, and a value cast to a character type is printed by its type's output function,
-/// `boolean` as `true` or `false`. Between the other types the cast is the function `pg_cast`
-/// names, `int4_bool`, `bool_int4`, the integer narrowings, `int*_numeric`, `numeric_int*`,
-/// `i*tof`, `i*tod`, `ftoi*`, `dtoi*`, `ftod`, `dtof`, `float4_numeric`, `float8_numeric`,
-/// `numeric_float4`, `numeric_float8`, `date_timestamp`, `timestamp_date`, `timestamp_time`,
-/// `timetz_time`, `time_interval`, `interval_time`, `jsonb_bool`, `jsonb_numeric`, `jsonb_int*`,
-/// `jsonb_float4` and `jsonb_float8`, the last three through `numeric_int*`, `numeric_float4` and
-/// `numeric_float8`. A `jsonb` `null` cast to `boolean`, `numeric`, `real`, `double precision` or
-/// an integer type and an infinite `timestamp` cast to `time` are `NULL`, the only casts giving
-/// `NULL`. The length coercion of the target's modifier follows, which for an interval type is
+/// `boolean` as `true` or `false` unless the target is `name`. Between the other types the cast
+/// is the function `pg_cast` names, `bpchar_name`, `int4_bool`, `bool_int4`, the integer
+/// narrowings, `int*_numeric`, `numeric_int*`, `i*tof`, `i*tod`, `ftoi*`, `dtoi*`, `ftod`,
+/// `dtof`, `float4_numeric`, `float8_numeric`, `numeric_float4`, `numeric_float8`,
+/// `date_timestamp`, `timestamp_date`, `timestamp_time`, `timetz_time`, `time_interval`,
+/// `interval_time`, `jsonb_bool`, `jsonb_numeric`, `jsonb_int*`, `jsonb_float4` and
+/// `jsonb_float8`, the last three through `numeric_int*`, `numeric_float4` and `numeric_float8`.
+/// A `jsonb` `null` cast to `boolean`, `numeric`, `real`, `double precision` or an integer type
+/// and an infinite `timestamp` cast to `time` are `NULL`, the only casts giving `NULL`. The
+/// length coercion of the target's modifier follows, which for an interval type is
 /// `interval_scale`, and a pair `pg_cast` has no cast for raises [`CastError::CannotCast`].
 ///
 /// # Errors
@@ -496,9 +497,10 @@ fn cast_jsonb(value: PgJsonb, target: BuiltinType) -> Result<Option<CastValue>, 
             .map_err(cannot_cast)?
             .map(|number| cast_non_null(CastValue::Numeric(number), target))
             .transpose(),
-        BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_) => {
-            Ok(Some(character(&value.to_string(), target)))
-        }
+        BuiltinType::Text
+        | BuiltinType::Varchar(_)
+        | BuiltinType::Bpchar(_)
+        | BuiltinType::Name => Ok(Some(character(&value.to_string(), target))),
         BuiltinType::Jsonb => Ok(Some(CastValue::Jsonb(value))),
         _ => cast_non_null(CastValue::Jsonb(value), target).map(Some),
     }
@@ -520,6 +522,10 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
         (CastValue::Bpchar(value), BuiltinType::Text | BuiltinType::Varchar(_)) => {
             Ok(character(value.as_text(), target))
         }
+        // `bpchar_name`, dropping the blanks after the clip.
+        (CastValue::Bpchar(value), BuiltinType::Name) => Ok(CastValue::Text(
+            name_clip(value.as_str()).trim_end_matches(' ').into(),
+        )),
         (CastValue::Bpchar(value), _) => cast_text(value.as_str(), target),
         (
             CastValue::TimestampTz(_),
@@ -529,7 +535,8 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
             | BuiltinType::TimeTz(_)
             | BuiltinType::Text
             | BuiltinType::Varchar(_)
-            | BuiltinType::Bpchar(_),
+            | BuiltinType::Bpchar(_)
+            | BuiltinType::Name,
         )
         | (CastValue::Date(_) | CastValue::Timestamp(_), BuiltinType::TimestampTz(_))
         | (CastValue::Time(_), BuiltinType::TimeTz(_)) => Err(CastError::Unsupported),
@@ -538,9 +545,14 @@ fn cast_non_null(value: CastValue, target: BuiltinType) -> Result<CastValue, Cas
             CastValue::Boolean(value),
             BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_),
         ) => Ok(character(if value { "true" } else { "false" }, target)),
-        (value, BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_)) => {
-            Ok(character(&value.to_string(), target))
-        }
+        // `pg_cast` has no cast from `boolean` to `name`, so its I/O coercion prints `t` or `f`.
+        (
+            value,
+            BuiltinType::Text
+            | BuiltinType::Varchar(_)
+            | BuiltinType::Bpchar(_)
+            | BuiltinType::Name,
+        ) => Ok(character(&value.to_string(), target)),
         (CastValue::Boolean(value), BuiltinType::Boolean) => Ok(CastValue::Boolean(value)),
         (CastValue::Boolean(value), BuiltinType::Integer) => Ok(CastValue::Integer(value.into())),
         (CastValue::Integer(value), BuiltinType::Boolean) => Ok(CastValue::Boolean(value != 0)),
@@ -658,7 +670,7 @@ impl BuiltinType {
 }
 
 impl CastValue {
-    /// The value's type, `text` for a `varchar`.
+    /// The value's type, `text` for a `varchar` or a `name`.
     const fn pg_type(&self) -> BuiltinType {
         match self {
             Self::Boolean(_) => BuiltinType::Boolean,
@@ -863,6 +875,9 @@ fn cast_quoted(text: &str, target: BuiltinType) -> Result<CastValue, CastError> 
 ///
 /// let id = cast_text("0B8EA0C1-7A5E-4B1F-9C2D-3E4F5A6B7C8D", BuiltinType::Uuid).unwrap();
 /// assert_eq!(id.to_string(), "0b8ea0c1-7a5e-4b1f-9c2d-3e4f5a6b7c8d");
+/// assert_eq!(cast_text("app_user", BuiltinType::Name).unwrap().to_string(), "app_user");
+/// let long = format!("{}é", "a".repeat(62));
+/// assert_eq!(cast_text(&long, BuiltinType::Name).unwrap().to_string(), "a".repeat(62));
 /// assert_eq!(
 ///     cast_text("x", BuiltinType::Boolean),
 ///     Err(CastError::InvalidInputSyntax(BuiltinType::Boolean)),
@@ -886,9 +901,10 @@ pub fn cast_text(text: &str, target: BuiltinType) -> Result<CastValue, CastError
         BuiltinType::Numeric(typmod) => numeric_typmod(numeric_input(text)?, typmod),
         BuiltinType::Real => float4_value(PgFloat4::parse(text)),
         BuiltinType::DoublePrecision => float8_value(PgFloat8::parse(text)),
-        BuiltinType::Text | BuiltinType::Varchar(_) | BuiltinType::Bpchar(_) => {
-            Ok(character(text, target))
-        }
+        BuiltinType::Text
+        | BuiltinType::Varchar(_)
+        | BuiltinType::Bpchar(_)
+        | BuiltinType::Name => Ok(character(text, target)),
         BuiltinType::Date => PgDate::parse(text, InputContext::new())
             .map(CastValue::Date)
             .map_err(datetime_error),
@@ -940,9 +956,10 @@ fn numeric_typmod(value: PgNumeric, typmod: Option<NumericTypmod>) -> Result<Cas
 }
 
 /// The `varchar()` or `bpchar()` length coercion of an explicit cast, which truncates to the
-/// length and, for `char(n)`, pads with blanks.
+/// length and, for `char(n)`, pads with blanks, or the clip of `namein` and `text_name`.
 fn character(text: &str, target: BuiltinType) -> CastValue {
     match target {
+        BuiltinType::Name => CastValue::Text(name_clip(text).into()),
         BuiltinType::Varchar(Some(length)) => CastValue::Text(clip(text, length).into()),
         BuiltinType::Bpchar(Some(length)) => {
             let clipped = clip(text, length);
@@ -954,6 +971,21 @@ fn character(text: &str, target: BuiltinType) -> CastValue {
         BuiltinType::Bpchar(None) => CastValue::Bpchar(PgBpchar::new(String::from(text))),
         _ => CastValue::Text(text.into()),
     }
+}
+
+const NAME_MAX_BYTES: usize = 63;
+
+/// The longest prefix of `text` within the bytes a `name` holds, ending at a character boundary
+/// as `pg_mbcliplen` does.
+fn name_clip(text: &str) -> &str {
+    if text.len() <= NAME_MAX_BYTES {
+        return text;
+    }
+    let mut end = NAME_MAX_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// The first `length` characters of `text`.

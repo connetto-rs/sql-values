@@ -498,6 +498,7 @@ impl BuiltinType {
                 | Self::Text
                 | Self::Varchar(_)
                 | Self::Bpchar(_)
+                | Self::Name
                 | Self::Date
                 | Self::Timestamp(_)
                 | Self::TimestampTz(_)
